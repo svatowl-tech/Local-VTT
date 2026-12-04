@@ -9,14 +9,11 @@ import {
   Tv,
   Layers,
   Wand2,
-  Key,
   Info,
   Maximize2,
   Compass,
   Palette,
   Sliders,
-  ChevronDown,
-  ChevronUp,
 } from 'lucide-react';
 import {
   PolzaEntityContext,
@@ -28,7 +25,8 @@ import {
 } from '../../types/polzaTypes';
 import { polzaService } from '../../services/polzaService';
 import { copyToClipboard } from '../../utils/clipboardUtils';
-import { POLZA_AVAILABLE_MODELS } from '../../../server/polzaEngine';
+import { AiEndpointConfigBar } from './AiEndpointConfigBar';
+import { diskAssetAutoSync } from '../../services/diskAssetAutoSync';
 
 interface PolzaImageModalProps {
   isOpen: boolean;
@@ -37,6 +35,31 @@ interface PolzaImageModalProps {
   onApplyImage?: (imageUrl: string, localAssetUrl?: string) => void;
   onPlaceOnTable?: (imageUrl: string, entity: PolzaEntityContext) => void;
 }
+
+const DEFAULT_IMAGE_MODELS: PolzaModelInfo[] = [
+  {
+    id: 'gpt-image-1',
+    name: 'GPT Image 1',
+    provider: 'OpenAI API',
+    description: 'Стандартная OpenAI-совместимая модель генерации изображений.',
+    isDefault: true,
+    recommendedFor: 'Иллюстрации, портреты, предметы, локации',
+  },
+  {
+    id: 'dall-e-3',
+    name: 'DALL·E 3',
+    provider: 'OpenAI API',
+    description: 'Высокая детализация и следование сложному описанию.',
+    recommendedFor: 'Кинематографичные сцены и портреты',
+  },
+  {
+    id: 'flux-1-schnell',
+    name: 'FLUX.1 Schnell',
+    provider: 'OpenAI Compatible',
+    description: 'Быстрая модель для локальных серверов и совместимых шлюзов.',
+    recommendedFor: 'Локальная генерация (LocalAI / SD / Flux)',
+  },
+];
 
 const STYLE_PRESETS: { id: PolzaArtStylePreset; label: string; icon: string; desc: string }[] = [
   { id: 'dnd_cinematic', label: 'D&D 5e Арт', icon: '⚔️', desc: 'Кинематографичный стиль официальных книг правил D&D 5e' },
@@ -65,10 +88,11 @@ export const PolzaImageModal: React.FC<PolzaImageModalProps> = ({
   onApplyImage,
   onPlaceOnTable,
 }) => {
-  const [models, setModels] = useState<PolzaModelInfo[]>(POLZA_AVAILABLE_MODELS);
+  const [models, setModels] = useState<PolzaModelInfo[]>(DEFAULT_IMAGE_MODELS);
   const [selectedModel, setSelectedModel] = useState<PolzaModelId>(
-    (polzaService.getStoredModel() as PolzaModelId) || 'tongyi-mai/z-image'
+    () => polzaService.getStoredImageModel() || 'gpt-image-1'
   );
+  const [customModelInput, setCustomModelInput] = useState<string>('');
   const [selectedStyle, setSelectedStyle] = useState<PolzaArtStylePreset>(polzaService.getStoredStyle());
   const [selectedSize, setSelectedSize] = useState<PolzaImageSize>('1024x1024');
   const [prompt, setPrompt] = useState<string>('');
@@ -85,31 +109,70 @@ export const PolzaImageModal: React.FC<PolzaImageModalProps> = ({
   const [appliedSuccess, setAppliedSuccess] = useState(false);
   const [broadcastSuccess, setBroadcastSuccess] = useState(false);
   const [tablePlacedSuccess, setTablePlacedSuccess] = useState(false);
+  const [savedToMapLib, setSavedToMapLib] = useState(false);
 
-  // API Key state
+  // Universal OpenAI endpoint state
+  const [baseUrl, setBaseUrl] = useState<string>(() => polzaService.getStoredBaseUrl());
+  const [customApiKey, setCustomApiKey] = useState<string>(() => polzaService.getStoredApiKey());
   const [hasEnvKey, setHasEnvKey] = useState(false);
-  const [customApiKey, setCustomApiKey] = useState<string>(polzaService.getStoredApiKey());
-  const [showKeyInput, setShowKeyInput] = useState(false);
+  const [hasSavedKey, setHasSavedKey] = useState(false);
+  const [isLoadingModels, setIsLoadingModels] = useState(false);
+  const [modelsSource, setModelsSource] = useState<'openai_models' | 'ollama_tags' | 'error' | null>(null);
+  const [modelsError, setModelsError] = useState<string | null>(null);
   const [timerSeconds, setTimerSeconds] = useState(0);
 
   const timerRef = useRef<any>(null);
 
-  // Initialize models and prompt on open
+  const refreshEndpointModels = async (overrideUrl?: string, overrideKey?: string) => {
+    setIsLoadingModels(true);
+    setModelsError(null);
+    const targetUrl = overrideUrl !== undefined ? overrideUrl : baseUrl;
+    const targetKey = overrideKey !== undefined ? overrideKey : customApiKey;
+
+    try {
+      const discovered = await polzaService.fetchEndpointModels(targetUrl, targetKey);
+      setModelsSource(discovered.source);
+
+      if (discovered.models.length > 0) {
+        const mapped: PolzaModelInfo[] = discovered.models.map((m) => ({
+          id: m.id,
+          name: m.name || m.id,
+          provider: m.provider || 'OpenAI API',
+          description: m.description || `Модель ${m.id}`,
+          recommendedFor: m.provider || 'OpenAI API',
+        }));
+        setModels(mapped);
+        setModelsError(null);
+      } else {
+        setModels(
+          discovered.fallbackImageModels.length > 0 ? discovered.fallbackImageModels : DEFAULT_IMAGE_MODELS
+        );
+        setModelsError(discovered.error || null);
+      }
+    } catch (e: any) {
+      setModelsError(e?.message || 'Ошибка при загрузке списка моделей');
+    } finally {
+      setIsLoadingModels(false);
+    }
+  };
+
   useEffect(() => {
     if (!isOpen) return;
 
-    // Load available models and env key status
-    polzaService.getModels().then((info) => {
-      if (info.models && info.models.length > 0) {
-        setModels(info.models);
+    let cancelled = false;
+    const init = async () => {
+      const cfg = await polzaService.getServerConfig();
+      if (cancelled) return;
+      setHasEnvKey(cfg.hasEnvKey);
+      setHasSavedKey(cfg.hasSavedKey);
+      const effectiveUrl = polzaService.getStoredBaseUrl() || cfg.baseUrl;
+      if (!polzaService.getStoredBaseUrl() && cfg.baseUrl) {
+        setBaseUrl(cfg.baseUrl);
       }
-      setHasEnvKey(info.hasEnvKey);
-      if (!info.hasEnvKey && !customApiKey) {
-        setShowKeyInput(true);
-      }
-    });
+      await refreshEndpointModels(effectiveUrl, polzaService.getStoredApiKey());
+    };
+    void init();
 
-    // Auto-select optimal size based on entity type
     if (entity.type === 'npc' || entity.type === 'monster') {
       setSelectedSize('1024x1536');
     } else if (entity.type === 'location' || entity.type === 'scene' || entity.type === 'quest') {
@@ -118,15 +181,17 @@ export const PolzaImageModal: React.FC<PolzaImageModalProps> = ({
       setSelectedSize('1024x1024');
     }
 
-    // Build initial prompt
     generateSmartPrompt(selectedStyle);
     setErrorMsg(null);
     setAppliedSuccess(false);
     setBroadcastSuccess(false);
     setTablePlacedSuccess(false);
+
+    return () => {
+      cancelled = true;
+    };
   }, [isOpen, entity]);
 
-  // Handle generation timer
   useEffect(() => {
     if (isGeneratingImage) {
       setTimerSeconds(0);
@@ -151,7 +216,9 @@ export const PolzaImageModal: React.FC<PolzaImageModalProps> = ({
       }
     } catch (e: any) {
       console.warn('Smart prompt generation fallback:', e);
-      setPrompt(`Masterpiece fantasy art of ${entity.name}, ${entity.description || ''}, high quality D&D 5e illustration`);
+      setPrompt(
+        `Masterpiece fantasy art of ${entity.name}, ${entity.description || ''}, high quality D&D 5e illustration`
+      );
     } finally {
       setIsGeneratingPrompt(false);
     }
@@ -165,13 +232,11 @@ export const PolzaImageModal: React.FC<PolzaImageModalProps> = ({
 
   const handleModelChange = (modelId: PolzaModelId) => {
     setSelectedModel(modelId);
-    polzaService.setStoredModel(modelId);
+    setCustomModelInput('');
+    polzaService.setStoredImageModel(modelId);
   };
 
-  const handleApiKeySave = (key: string) => {
-    setCustomApiKey(key);
-    polzaService.setStoredApiKey(key);
-  };
+  const effectiveModelId = customModelInput.trim() || selectedModel;
 
   const currentActiveImage = useMemo(() => {
     if (generatedImages.length > 0 && generatedImages[activeImageIndex]) {
@@ -182,18 +247,16 @@ export const PolzaImageModal: React.FC<PolzaImageModalProps> = ({
 
   const resolvedImageUrl = useMemo(() => {
     if (!currentActiveImage) return '';
-    return currentActiveImage.localAssetUrl || currentActiveImage.url || (currentActiveImage.b64_json ? `data:image/png;base64,${currentActiveImage.b64_json}` : '');
+    return (
+      currentActiveImage.localAssetUrl ||
+      currentActiveImage.url ||
+      (currentActiveImage.b64_json ? `data:image/png;base64,${currentActiveImage.b64_json}` : '')
+    );
   }, [currentActiveImage]);
 
   const handleGenerate = async () => {
     if (!prompt.trim()) {
       setErrorMsg('Пожалуйста, введите или сгенерируйте промпт');
-      return;
-    }
-
-    if (!hasEnvKey && !customApiKey.trim()) {
-      setShowKeyInput(true);
-      setErrorMsg('Требуется API ключ Polza AI. Укажите ключ в поле ниже или в .env');
       return;
     }
 
@@ -207,10 +270,11 @@ export const PolzaImageModal: React.FC<PolzaImageModalProps> = ({
     try {
       const response = await polzaService.generateImage(
         {
-          model: selectedModel,
+          model: effectiveModelId,
           prompt: prompt.trim(),
           size: selectedSize,
           quality: 'high',
+          baseUrl: baseUrl.trim() || undefined,
           customApiKey: customApiKey.trim() || undefined,
           entityContext: entity,
           saveToDisk: true,
@@ -221,18 +285,51 @@ export const PolzaImageModal: React.FC<PolzaImageModalProps> = ({
       if (response.data && response.data.length > 0) {
         setGeneratedImages(response.data);
         setActiveImageIndex(0);
+        setSavedToMapLib(false);
+
+        const first = response.data[0];
+        if ((entity.type === 'location' || entity.type === 'scene') && (first?.b64_json || first?.url || first?.localAssetUrl)) {
+          handleSaveToMapLibrary(first, true).catch(() => {});
+        }
       } else {
         throw new Error('Изображение не было получено в ответе');
       }
     } catch (err: any) {
       console.error('[PolzaImageModal] Generation error:', err);
-      setErrorMsg(err.message || 'Ошибка генерации изображения в Polza AI');
+      setErrorMsg(err.message || 'Ошибка генерации изображения через OpenAI API');
     } finally {
       setIsGeneratingImage(false);
     }
   };
 
-  // 1. Apply as avatar/art to card
+  const handleSaveToMapLibrary = async (imgObj?: PolzaImageData | null, silent = false) => {
+    const target = imgObj || currentActiveImage;
+    if (!target) return;
+    try {
+      const res = await fetch('/api/ai/save-image', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          imageUrl: target.url || target.localAssetUrl,
+          b64: target.b64_json,
+          name: entity.name || 'ai_location',
+          saveToMaps: true,
+          category: 'Generated',
+        }),
+      });
+      const data = await res.json();
+      if (data?.success) {
+        setSavedToMapLib(true);
+        await diskAssetAutoSync.manualSync();
+        if (!silent) {
+          setTimeout(() => setSavedToMapLib(false), 4000);
+        }
+      }
+    } catch {
+      // ignore offline error
+    }
+  };
+
   const handleApplyToCard = () => {
     if (!resolvedImageUrl) return;
     if (onApplyImage) {
@@ -242,7 +339,6 @@ export const PolzaImageModal: React.FC<PolzaImageModalProps> = ({
     }
   };
 
-  // 2. Broadcast to player screen
   const handleBroadcastToPlayers = async () => {
     if (!resolvedImageUrl) return;
     const title = entity.name || 'Иллюстрация сцены';
@@ -254,25 +350,22 @@ export const PolzaImageModal: React.FC<PolzaImageModalProps> = ({
     }
   };
 
-  // 3. Place onto Miro tabletop canvas
   const handlePlaceOnCanvas = () => {
     if (!resolvedImageUrl) return;
     if (onPlaceOnTable) {
       onPlaceOnTable(resolvedImageUrl, entity);
     } else {
-      // Fallback: copy link or notify
       copyToClipboard(resolvedImageUrl);
     }
     setTablePlacedSuccess(true);
     setTimeout(() => setTablePlacedSuccess(false), 3000);
   };
 
-  // 4. Download Image
   const handleDownload = () => {
     if (!resolvedImageUrl) return;
     const a = document.createElement('a');
     a.href = resolvedImageUrl;
-    a.download = `${entity.name || 'polza_art'}_${Date.now()}.png`;
+    a.download = `${entity.name || 'ai_art'}_${Date.now()}.png`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -280,9 +373,10 @@ export const PolzaImageModal: React.FC<PolzaImageModalProps> = ({
 
   if (!isOpen) return null;
 
+  const modelListHasSelected = models.some((m) => m.id === selectedModel);
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm p-3 md:p-6 overflow-y-auto animate-in fade-in duration-200">
-      {/* Lightbox Zoom Modal */}
       {isLightboxOpen && resolvedImageUrl && (
         <div
           className="fixed inset-0 z-60 bg-black/95 flex items-center justify-center p-4 cursor-zoom-out"
@@ -296,23 +390,22 @@ export const PolzaImageModal: React.FC<PolzaImageModalProps> = ({
         </div>
       )}
 
-      {/* Main Dialog Window */}
       <div
         id="polza-image-generator-modal"
         className="relative w-full max-w-5xl bg-zinc-950 border border-zinc-800 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-800 bg-zinc-900/60">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-800 bg-zinc-900/60 shrink-0">
           <div className="flex items-center space-x-3">
             <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-500/20 to-orange-600/30 border border-amber-500/40 flex items-center justify-center text-amber-400 shrink-0 shadow-inner">
               <Sparkles className="w-5 h-5" />
             </div>
             <div>
               <div className="flex items-center space-x-2">
-                <h2 className="text-base font-semibold text-zinc-100">Генератор графики Polza AI</h2>
+                <h2 className="text-base font-semibold text-zinc-100">Генератор графики (OpenAI API)</h2>
                 <span className="px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider bg-amber-500/10 text-amber-400 border border-amber-500/20 rounded-full">
-                  AI Art Engine
+                  Images API
                 </span>
               </div>
               <p className="text-xs text-zinc-400">
@@ -322,100 +415,78 @@ export const PolzaImageModal: React.FC<PolzaImageModalProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center space-x-2">
-            <button
-              onClick={() => setShowKeyInput(!showKeyInput)}
-              className={`p-2 rounded-lg border text-xs flex items-center space-x-1.5 transition-colors ${
-                hasEnvKey || customApiKey
-                  ? 'bg-zinc-900 border-zinc-700 text-zinc-300 hover:text-white'
-                  : 'bg-amber-950/40 border-amber-600/50 text-amber-300 animate-pulse'
-              }`}
-              title="Настройки API ключа"
-            >
-              <Key className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">
-                {hasEnvKey ? 'Ключ из .env' : customApiKey ? 'Ключ задан' : 'Ввести API ключ'}
-              </span>
-            </button>
-
-            <button
-              onClick={onClose}
-              className="p-2 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/80 transition-colors"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
+          <button
+            onClick={onClose}
+            className="p-2 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/80 transition-colors cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
         </div>
-
-        {/* Optional API Key Expandable Banner */}
-        {showKeyInput && (
-          <div className="px-5 py-3 bg-amber-950/20 border-b border-amber-900/30 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs">
-            <div className="flex items-center space-x-2 text-zinc-300">
-              <Key className="w-4 h-4 text-amber-400 shrink-0" />
-              <span>
-                {hasEnvKey
-                  ? 'Ключ POLZA_AI_API_KEY подключен через окружение. Вы можете переопределить его для этой сессии:'
-                  : 'Введите API ключ Polza AI (получить можно на polza.ai):'}
-              </span>
-            </div>
-            <div className="flex items-center space-x-2 w-full sm:w-auto">
-              <input
-                type="password"
-                placeholder="polza_sk_..."
-                value={customApiKey}
-                onChange={(e) => handleApiKeySave(e.target.value)}
-                className="px-3 py-1.5 bg-zinc-950 border border-zinc-700 rounded-lg text-zinc-100 text-xs focus:outline-none focus:border-amber-500 w-full sm:w-64"
-              />
-              <button
-                onClick={() => setShowKeyInput(false)}
-                className="px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 rounded-lg shrink-0 font-medium"
-              >
-                Готово
-              </button>
-            </div>
-          </div>
-        )}
 
         {/* Content Body: 2 Columns (Controls / Preview) */}
         <div className="flex-1 overflow-y-auto p-5 grid grid-cols-1 lg:grid-cols-12 gap-5">
           {/* Left Column: Generation Settings & Prompt Builder (7 cols) */}
           <div className="lg:col-span-7 space-y-4">
-            {/* 1. Model Selector */}
-            <div className="space-y-1.5">
+            {/* 0. Universal OpenAI Endpoint Configurator */}
+            <AiEndpointConfigBar
+              baseUrl={baseUrl}
+              apiKey={customApiKey}
+              hasEnvKey={hasEnvKey}
+              hasSavedKey={hasSavedKey}
+              isLoadingModels={isLoadingModels}
+              modelsCount={models.length}
+              modelsSource={modelsSource}
+              modelsError={modelsError}
+              imageModel={effectiveModelId}
+              onBaseUrlChange={setBaseUrl}
+              onApiKeyChange={setCustomApiKey}
+              onRefreshModels={refreshEndpointModels}
+            />
+
+            {/* 1. Model Selector (Dropdown + optional manual model ID) */}
+            <div className="space-y-2">
               <label className="text-xs font-semibold text-zinc-300 flex items-center justify-between">
                 <span className="flex items-center space-x-1.5">
                   <Sliders className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Модель генерации Polza AI</span>
+                  <span>Модель генерации изображений</span>
                 </span>
-                <span className="text-[11px] text-zinc-500 font-normal">По умолчанию: Z-Image</span>
+                <span className="text-[11px] text-zinc-500 font-mono">/images/generations</span>
               </label>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {models.map((m) => {
-                  const isSelected = selectedModel === m.id;
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => handleModelChange(m.id)}
-                      className={`text-left p-2.5 rounded-xl border transition-all ${
-                        isSelected
-                          ? 'bg-amber-500/10 border-amber-500/60 text-zinc-100 shadow-xs'
-                          : 'bg-zinc-900/40 border-zinc-800 hover:border-zinc-700 text-zinc-400 hover:text-zinc-200'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className={`text-xs font-semibold ${isSelected ? 'text-amber-400' : 'text-zinc-200'}`}>
-                          {m.name}
-                        </span>
-                        {m.isDefault && (
-                          <span className="text-[9px] bg-zinc-800 text-zinc-400 px-1.5 py-0.5 rounded">Default</span>
-                        )}
-                      </div>
-                      <p className="text-[10px] text-zinc-500 mt-1 line-clamp-1">{m.recommendedFor}</p>
-                    </button>
-                  );
-                })}
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                <select
+                  value={modelListHasSelected ? selectedModel : '__custom__'}
+                  onChange={(e) => {
+                    if (e.target.value !== '__custom__') {
+                      handleModelChange(e.target.value);
+                    }
+                  }}
+                  className="sm:col-span-7 px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-xs text-zinc-100 focus:outline-none focus:border-amber-500"
+                >
+                  {!modelListHasSelected && (
+                    <option value="__custom__">{selectedModel} (выбранная модель)</option>
+                  )}
+                  {models.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name || m.id}
+                      {m.provider ? ` — ${m.provider}` : ''}
+                    </option>
+                  ))}
+                </select>
+
+                <input
+                  type="text"
+                  value={customModelInput}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setCustomModelInput(val);
+                    if (val.trim()) {
+                      polzaService.setStoredImageModel(val.trim());
+                    }
+                  }}
+                  placeholder="Или свой ID модели..."
+                  className="sm:col-span-5 px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs font-mono text-zinc-200 placeholder:text-zinc-600 focus:outline-none focus:border-amber-500"
+                />
               </div>
             </div>
 
@@ -433,7 +504,7 @@ export const PolzaImageModal: React.FC<PolzaImageModalProps> = ({
                       key={preset.id}
                       type="button"
                       onClick={() => handleStyleChange(preset.id)}
-                      className={`p-2 rounded-xl border text-left transition-all ${
+                      className={`p-2 rounded-xl border text-left transition-all cursor-pointer ${
                         isSelected
                           ? 'bg-amber-500/10 border-amber-500/60 text-amber-300 shadow-xs'
                           : 'bg-zinc-900/40 border-zinc-800 hover:border-zinc-700 text-zinc-400 hover:text-zinc-200'
@@ -455,7 +526,7 @@ export const PolzaImageModal: React.FC<PolzaImageModalProps> = ({
                 <Compass className="w-3.5 h-3.5 text-amber-400" />
                 <span>Формат и разрешение</span>
               </label>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
                 {SIZE_OPTIONS.map((size) => {
                   const isSelected = selectedSize === size.id;
                   return (
@@ -463,7 +534,7 @@ export const PolzaImageModal: React.FC<PolzaImageModalProps> = ({
                       key={size.id}
                       type="button"
                       onClick={() => setSelectedSize(size.id)}
-                      className={`p-2 rounded-xl border text-center transition-all ${
+                      className={`p-2 rounded-xl border text-center transition-all cursor-pointer ${
                         isSelected
                           ? 'bg-amber-500/10 border-amber-500/60 text-amber-300'
                           : 'bg-zinc-900/40 border-zinc-800 hover:border-zinc-700 text-zinc-400 hover:text-zinc-200'
@@ -482,13 +553,13 @@ export const PolzaImageModal: React.FC<PolzaImageModalProps> = ({
               <div className="flex items-center justify-between">
                 <label className="text-xs font-semibold text-zinc-300 flex items-center space-x-1.5">
                   <Wand2 className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Промпт для нейросети</span>
+                  <span>Промпт для модели</span>
                 </label>
                 <button
                   type="button"
                   onClick={() => generateSmartPrompt(selectedStyle)}
                   disabled={isGeneratingPrompt || isGeneratingImage}
-                  className="text-xs text-amber-400 hover:text-amber-300 flex items-center space-x-1 disabled:opacity-50 font-medium"
+                  className="text-xs text-amber-400 hover:text-amber-300 flex items-center space-x-1 disabled:opacity-50 font-medium cursor-pointer"
                 >
                   <RefreshCw className={`w-3 h-3 ${isGeneratingPrompt ? 'animate-spin' : ''}`} />
                   <span>Перегенерировать промпт</span>
@@ -534,7 +605,7 @@ export const PolzaImageModal: React.FC<PolzaImageModalProps> = ({
               type="button"
               onClick={handleGenerate}
               disabled={isGeneratingImage || isGeneratingPrompt}
-              className={`w-full py-3.5 px-4 rounded-xl font-semibold text-sm flex items-center justify-center space-x-2 transition-all shadow-lg ${
+              className={`w-full py-3.5 px-4 rounded-xl font-semibold text-sm flex items-center justify-center space-x-2 transition-all shadow-lg cursor-pointer ${
                 isGeneratingImage
                   ? 'bg-zinc-800 text-zinc-400 cursor-not-allowed'
                   : 'bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-zinc-950 font-bold shadow-amber-500/20 active:scale-[0.99]'
@@ -550,7 +621,7 @@ export const PolzaImageModal: React.FC<PolzaImageModalProps> = ({
               ) : (
                 <>
                   <Sparkles className="w-4 h-4" />
-                  <span>Сгенерировать арт в Polza AI</span>
+                  <span>Сгенерировать арт</span>
                 </>
               )}
             </button>
@@ -567,7 +638,7 @@ export const PolzaImageModal: React.FC<PolzaImageModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsLightboxOpen(true)}
-                  className="text-xs text-zinc-400 hover:text-zinc-200 flex items-center space-x-1"
+                  className="text-xs text-zinc-400 hover:text-zinc-200 flex items-center space-x-1 cursor-pointer"
                 >
                   <Maximize2 className="w-3 h-3" />
                   <span>Увеличить</span>
@@ -586,7 +657,7 @@ export const PolzaImageModal: React.FC<PolzaImageModalProps> = ({
                     onClick={() => setIsLightboxOpen(true)}
                   />
                   <div className="absolute bottom-2 left-2 px-2 py-1 bg-black/70 backdrop-blur-xs border border-zinc-700/60 rounded-md text-[10px] text-zinc-300">
-                    {selectedModel.split('/')[1] || selectedModel} • {selectedSize}
+                    {effectiveModelId.split('/')[1] || effectiveModelId} • {selectedSize}
                   </div>
                 </>
               ) : isGeneratingImage ? (
@@ -613,23 +684,21 @@ export const PolzaImageModal: React.FC<PolzaImageModalProps> = ({
               ) : (
                 <div className="flex flex-col items-center justify-center space-y-2 p-6 text-center text-zinc-600">
                   <Palette className="w-10 h-10 stroke-1" />
-                  <p className="text-xs text-zinc-400">Нажмите «Сгенерировать арт в Polza AI»</p>
+                  <p className="text-xs text-zinc-400">Нажмите «Сгенерировать арт»</p>
                   <p className="text-[11px] text-zinc-600 max-w-xs">
-                    Результат можно будет сразу показать игрокам, вставить в карточку или бросить на игровой стол.
+                    Укажите адрес OpenAI-совместимого сервера изображений (OpenAI, LocalAI и др.), выберите модель и сгенерируйте арт.
                   </p>
                 </div>
               )}
             </div>
 
-            {/* Quick Actions Panel when image is ready */}
             {resolvedImageUrl && (
               <div className="space-y-2 pt-1">
-                {/* 1. Primary Action: Apply to Card */}
                 {onApplyImage && (
                   <button
                     type="button"
                     onClick={handleApplyToCard}
-                    className={`w-full py-2.5 px-3 rounded-xl text-xs font-semibold flex items-center justify-center space-x-2 transition-all ${
+                    className={`w-full py-2.5 px-3 rounded-xl text-xs font-semibold flex items-center justify-center space-x-2 transition-all cursor-pointer ${
                       appliedSuccess
                         ? 'bg-emerald-600 text-white'
                         : 'bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/50 text-amber-300'
@@ -649,11 +718,10 @@ export const PolzaImageModal: React.FC<PolzaImageModalProps> = ({
                   </button>
                 )}
 
-                {/* 2. Broadcast to Player Screen */}
                 <button
                   type="button"
                   onClick={handleBroadcastToPlayers}
-                  className={`w-full py-2.5 px-3 rounded-xl text-xs font-semibold flex items-center justify-center space-x-2 transition-all ${
+                  className={`w-full py-2.5 px-3 rounded-xl text-xs font-semibold flex items-center justify-center space-x-2 transition-all cursor-pointer ${
                     broadcastSuccess
                       ? 'bg-emerald-600 text-white'
                       : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700'
@@ -673,12 +741,11 @@ export const PolzaImageModal: React.FC<PolzaImageModalProps> = ({
                   )}
                 </button>
 
-                {/* 3. Place onto Tabletop Canvas & Download */}
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     onClick={handlePlaceOnCanvas}
-                    className={`py-2 px-2.5 rounded-xl text-xs font-medium flex items-center justify-center space-x-1.5 transition-all ${
+                    className={`py-2 px-2.5 rounded-xl text-xs font-medium flex items-center justify-center space-x-1.5 transition-all cursor-pointer ${
                       tablePlacedSuccess
                         ? 'bg-emerald-600/30 text-emerald-300 border border-emerald-500'
                         : 'bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-800'
@@ -692,12 +759,27 @@ export const PolzaImageModal: React.FC<PolzaImageModalProps> = ({
                   <button
                     type="button"
                     onClick={handleDownload}
-                    className="py-2 px-2.5 rounded-xl text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-800 flex items-center justify-center space-x-1.5 transition-all"
+                    className="py-2 px-2.5 rounded-xl text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-800 flex items-center justify-center space-x-1.5 transition-all cursor-pointer"
                   >
                     <Download className="w-3.5 h-3.5 text-emerald-400" />
                     <span>Скачать PNG</span>
                   </button>
                 </div>
+
+                <button
+                  type="button"
+                  onClick={() => handleSaveToMapLibrary(currentActiveImage, false)}
+                  className={`w-full py-2 px-3 rounded-xl text-xs font-medium flex items-center justify-center space-x-1.5 transition-all cursor-pointer ${
+                    savedToMapLib
+                      ? 'bg-emerald-600/25 text-emerald-300 border border-emerald-500/40'
+                      : 'bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-800'
+                  }`}
+                >
+                  <Check className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>
+                    {savedToMapLib ? 'Сохранено в библиотеку карт (maps/Generated)' : 'Сохранить в библиотеку карт'}
+                  </span>
+                </button>
               </div>
             )}
           </div>

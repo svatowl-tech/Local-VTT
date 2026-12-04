@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { MapItem } from '../types';
 import { FloatingWindow } from './FloatingWindow';
 import {
@@ -17,10 +17,17 @@ import {
   ChevronRight,
   Sparkles,
   RefreshCw,
+  Upload,
+  Loader2,
 } from 'lucide-react';
 import { MediaRenderer } from './MediaRenderer';
 import { mapLibraryCatalog } from '../services/mapLibraryCatalog';
 import { diskAssetAutoSync } from '../services/diskAssetAutoSync';
+import {
+  uploadBatchAssetsToServer,
+  uploadZipLibraryToServer,
+  createServerCategory,
+} from '../services/apiClient';
 
 interface Props {
   isOpen: boolean;
@@ -30,7 +37,7 @@ interface Props {
   mapCategories?: string[];
   onSelectActiveMap: (id: string, mapItem?: MapItem) => void;
   onOpenUploadModal: () => void;
-  onRemoveMap: (id: string) => void;
+  onRemoveMap: (id: string, deleteFromServer?: boolean) => void;
   onUpdateMapCategory?: (mapId: string, category: string) => void;
   onUpdateCategories?: (categories: string[]) => void;
   zIndex?: number;
@@ -104,6 +111,14 @@ export const MapSelectorModal: React.FC<Props> = ({
   const [isCreatingCategory, setIsCreatingCategory] = useState<boolean>(false);
   const [newCategoryName, setNewCategoryName] = useState<string>('');
 
+  // Quick Umbrel library upload & drag-drop state
+  const multiFilesInputRef = useRef<HTMLInputElement>(null);
+  const folderUploadInputRef = useRef<HTMLInputElement>(null);
+  const [isUploading, setIsUploading] = useState<boolean>(false);
+  const [uploadStatus, setUploadStatus] = useState<string | null>(null);
+  const [dragOverLibrary, setDragOverLibrary] = useState<boolean>(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
   // Reset page when category or search changes
   useEffect(() => {
     setCurrentPage(1);
@@ -154,9 +169,10 @@ export const MapSelectorModal: React.FC<Props> = ({
     return allMaps.filter((m) => m.category === catName).length;
   };
 
-  const handleAddCategory = () => {
+  const handleAddCategory = async () => {
     const trimmed = newCategoryName.trim();
     if (!trimmed) return;
+    await createServerCategory('maps', trimmed);
     mapLibraryCatalog.addCategory(trimmed);
     if (onUpdateCategories) {
       onUpdateCategories(Array.from(new Set([...effectiveCategories, trimmed])));
@@ -166,14 +182,72 @@ export const MapSelectorModal: React.FC<Props> = ({
     setIsCreatingCategory(false);
   };
 
+  const handleQuickLibraryFiles = async (fileList: FileList | File[]) => {
+    const files = Array.from(fileList);
+    if (files.length === 0) return;
+    const targetCat =
+      selectedCategory !== 'ALL_MAPS' && selectedCategory !== 'UNCATEGORIZED'
+        ? selectedCategory
+        : 'Custom';
+
+    setIsUploading(true);
+    setUploadStatus(`Загрузка в хранилище (${files.length})...`);
+    try {
+      const zipFiles = files.filter((f) => f.name.toLowerCase().endsWith('.zip'));
+      const mediaFiles = files.filter((f) => !f.name.toLowerCase().endsWith('.zip'));
+      let totalUploaded = 0;
+      let totalSkipped = 0;
+
+      for (const zf of zipFiles) {
+        setUploadStatus(`Распаковка архива ${zf.name}...`);
+        const zRes = await uploadZipLibraryToServer(zf, { section: 'maps', category: targetCat });
+        totalUploaded += zRes.uploadedCount;
+        totalSkipped += zRes.skippedCount;
+      }
+
+      if (mediaFiles.length > 0) {
+        const entries = mediaFiles.map((file) => ({
+          file,
+          relativePath: (file as any).webkitRelativePath || `${targetCat}/${file.name}`,
+        }));
+        const bRes = await uploadBatchAssetsToServer(entries, {
+          section: 'maps',
+          category: targetCat,
+          autoDetectSections: false,
+          onProgress: (done, total, label) => {
+            setUploadStatus(`Загрузка на сервер: ${done}/${total}${label ? ` (${label})` : ''}`);
+          },
+        });
+        totalUploaded += bRes.uploadedCount;
+        totalSkipped += bRes.skippedCount;
+      }
+
+      await diskAssetAutoSync.manualSync();
+      setUploadStatus(`Готово: добавлено ${totalUploaded} карт (дублей пропущено: ${totalSkipped})`);
+      setTimeout(() => setUploadStatus(null), 5000);
+    } catch (err: any) {
+      setUploadStatus(`Ошибка загрузки: ${err?.message || 'Сбой сервера'}`);
+      setTimeout(() => setUploadStatus(null), 5000);
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
   const handleSelectMap = (mapItem: MapItem) => {
     onSelectActiveMap(mapItem.id, mapItem);
   };
 
-  const handleRemove = (e: React.MouseEvent, mapId: string) => {
+  const handleRemove = (e: React.MouseEvent, mapItem: MapItem) => {
     e.stopPropagation();
-    mapLibraryCatalog.removeMap(mapId);
-    onRemoveMap(mapId);
+    const isServerFile =
+      mapItem.url?.startsWith('/api/assets/file/') || mapItem.url?.startsWith('/api/ai/generated/');
+    if (isServerFile && confirmDeleteId !== mapItem.id) {
+      setConfirmDeleteId(mapItem.id);
+      return;
+    }
+    setConfirmDeleteId(null);
+    mapLibraryCatalog.removeMap(mapItem.id);
+    onRemoveMap(mapItem.id, isServerFile);
   };
 
   return (
@@ -360,22 +434,103 @@ export const MapSelectorModal: React.FC<Props> = ({
               </button>
             </div>
 
-            <button
-              onClick={() => {
-                onClose();
-                onOpenUploadModal();
-              }}
-              className="flex items-center space-x-1.5 px-3.5 py-1.5 bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold rounded-xl text-xs transition-all shadow-md active:scale-95"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Загрузить карту</span>
-            </button>
+            <div className="flex items-center space-x-1.5 flex-wrap gap-y-1">
+              <input
+                ref={multiFilesInputRef}
+                type="file"
+                multiple
+                accept="image/*,video/*,.zip,.png,.jpg,.jpeg,.webp,.gif,.svg,.mp4,.webm,.mov"
+                className="hidden"
+                onChange={(e) => {
+                  if (e.target.files?.length) handleQuickLibraryFiles(e.target.files);
+                  e.target.value = '';
+                }}
+              />
+              <input
+                ref={folderUploadInputRef}
+                type="file"
+                // @ts-ignore
+                webkitdirectory=""
+                directory=""
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  if (e.target.files?.length) handleQuickLibraryFiles(e.target.files);
+                  e.target.value = '';
+                }}
+              />
+
+              <button
+                type="button"
+                disabled={isUploading}
+                onClick={() => folderUploadInputRef.current?.click()}
+                className="flex items-center space-x-1.5 px-2.5 py-1.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 font-semibold rounded-xl text-xs transition-all cursor-pointer disabled:opacity-50"
+                title="Загрузить готовую папку с картами на сервер Umbrel"
+              >
+                <Folder className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Папка</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={isUploading}
+                onClick={() => multiFilesInputRef.current?.click()}
+                className="flex items-center space-x-1.5 px-2.5 py-1.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 font-semibold rounded-xl text-xs transition-all cursor-pointer disabled:opacity-50"
+                title="Выбрать несколько карт или ZIP-архив для пополнения библиотеки"
+              >
+                {isUploading ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-400" />
+                ) : (
+                  <Upload className="w-3.5 h-3.5 text-amber-400" />
+                )}
+                <span>Файлы / ZIP</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenUploadModal();
+                }}
+                className="flex items-center space-x-1.5 px-3 py-1.5 bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold rounded-xl text-xs transition-all shadow-md active:scale-95 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Загрузить карту</span>
+              </button>
+            </div>
           </div>
 
-          {/* Maps Grid Area */}
-          <div className="flex-1 p-5 overflow-y-auto">
+          {uploadStatus && (
+            <div className="mx-5 mt-3 px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs flex items-center space-x-2 shrink-0">
+              {isUploading ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-400 shrink-0" />
+              ) : (
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              )}
+              <span>{uploadStatus}</span>
+            </div>
+          )}
+
+          {/* Maps Grid Area (with Drag & Drop support for ready libraries & new maps) */}
+          <div
+            className={`flex-1 p-5 overflow-y-auto transition-colors ${
+              dragOverLibrary ? 'bg-emerald-500/10 ring-2 ring-inset ring-emerald-500/40' : ''
+            }`}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragOverLibrary(true);
+            }}
+            onDragLeave={() => setDragOverLibrary(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragOverLibrary(false);
+              if (e.dataTransfer.files?.length) {
+                handleQuickLibraryFiles(e.dataTransfer.files);
+              }
+            }}
+          >
             {paginatedMaps.length === 0 ? (
-              <div className="h-full flex flex-col items-center justify-center text-center space-y-3 py-12">
+              <div className="h-full flex flex-col items-center justify-center text-center space-y-3 py-12 border-2 border-dashed border-zinc-800/80 rounded-2xl">
                 <div className="p-4 bg-zinc-950 border border-zinc-800 rounded-2xl text-amber-400 shadow-inner">
                   <FolderOpen className="w-8 h-8" />
                 </div>
@@ -386,7 +541,7 @@ export const MapSelectorModal: React.FC<Props> = ({
                       : `В папке «${selectedCategory}» нет карт`}
                   </h3>
                   <p className="text-xs text-zinc-400">
-                    Подключите папку на диске через «Папка ассетов» или импортируйте изображение карты.
+                    Перетащите сюда изображения карт или .ZIP архив, либо нажмите «Папка» / «Файлы» сверху для загрузки на сервер Umbrel.
                   </p>
                 </div>
               </div>
@@ -394,6 +549,9 @@ export const MapSelectorModal: React.FC<Props> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
                 {paginatedMaps.map((mapItem) => {
                   const isActive = mapItem.id === activeMapId;
+                  const isConfirmingDelete = confirmDeleteId === mapItem.id;
+                  const isServerFile =
+                    mapItem.url?.startsWith('/api/assets/file/') || mapItem.url?.startsWith('/api/ai/generated/');
 
                   return (
                     <div
@@ -434,9 +592,34 @@ export const MapSelectorModal: React.FC<Props> = ({
                           <h4 className="font-semibold text-xs text-zinc-100 line-clamp-1 group-hover:text-amber-300 transition-colors">
                             {mapItem.name}
                           </h4>
-                          <p className="text-[10px] font-mono text-zinc-500 mt-0.5">
-                            {mapItem.category || 'Общее'} • {mapItem.width}x{mapItem.height}
-                          </p>
+                          <div
+                            className="flex items-center justify-between gap-1 mt-1"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            {onUpdateMapCategory ? (
+                              <select
+                                value={mapItem.category || 'Custom'}
+                                onChange={(e) => onUpdateMapCategory(mapItem.id, e.target.value)}
+                                className="max-w-[140px] bg-zinc-900 border border-zinc-800 rounded px-1.5 py-0.5 text-[10px] font-mono text-zinc-300 outline-none focus:border-amber-500 cursor-pointer"
+                                title="Переместить в другую папку категории"
+                              >
+                                {Array.from(
+                                  new Set([...effectiveCategories, mapItem.category || 'Custom'])
+                                ).map((cat) => (
+                                  <option key={cat} value={cat}>
+                                    {cat}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
+                              <span className="text-[10px] font-mono text-zinc-500">
+                                {mapItem.category || 'Общее'}
+                              </span>
+                            )}
+                            <span className="text-[10px] font-mono text-zinc-500">
+                              {mapItem.width}×{mapItem.height}
+                            </span>
+                          </div>
                           {mapItem.tags && mapItem.tags.length > 0 && (
                             <div className="flex flex-wrap gap-1 mt-1.5">
                               {mapItem.tags.slice(0, 3).map((tag, tIdx) => (
@@ -459,13 +642,35 @@ export const MapSelectorModal: React.FC<Props> = ({
                             <span>Активировать</span>
                           </button>
 
-                          <button
-                            onClick={(e) => handleRemove(e, mapItem.id)}
-                            className="p-1 text-zinc-600 hover:text-rose-400 hover:bg-rose-950/40 rounded transition-colors"
-                            title="Удалить из библиотеки"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          {isConfirmingDelete ? (
+                            <div
+                              className="flex items-center space-x-1"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <button
+                                type="button"
+                                onClick={(e) => handleRemove(e, mapItem)}
+                                className="px-1.5 py-0.5 bg-rose-600 hover:bg-rose-500 text-white rounded text-[10px] font-bold cursor-pointer"
+                              >
+                                Удалить
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="px-1.5 py-0.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 rounded text-[10px] cursor-pointer"
+                              >
+                                Нет
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              onClick={(e) => handleRemove(e, mapItem)}
+                              className="p-1 text-zinc-600 hover:text-rose-400 hover:bg-rose-950/40 rounded transition-colors cursor-pointer"
+                              title={isServerFile ? 'Удалить файл с сервера Umbrel' : 'Удалить из библиотеки'}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </div>
                       </div>
                     </div>

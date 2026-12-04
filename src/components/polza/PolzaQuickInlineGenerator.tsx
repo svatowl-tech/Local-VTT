@@ -36,7 +36,7 @@ export const PolzaQuickInlineGenerator: React.FC<PolzaQuickInlineGeneratorProps>
     if (isGenerating) return;
 
     setIsGenerating(true);
-    setStatusMsg('Polza AI генерирует сущность...');
+    setStatusMsg('AI генерирует сущность...');
     setErrorMsg(null);
 
     try {
@@ -125,7 +125,7 @@ export const PolzaQuickInlineGenerator: React.FC<PolzaQuickInlineGeneratorProps>
         <button
           type="button"
           onClick={() => setIsAdvancedModalOpen(true)}
-          title="Расширенные настройки Polza AI (JSON / Модели)"
+          title="Настройки AI эндпоинта (OpenAI / Ollama / Модели / JSON)"
           className="p-1.5 rounded-xl bg-zinc-900 border border-zinc-800 hover:border-zinc-700 text-zinc-400 hover:text-amber-400 transition-colors cursor-pointer shrink-0"
         >
           <Settings className="w-3.5 h-3.5" />

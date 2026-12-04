@@ -6,6 +6,7 @@ import { taggingEngine } from './taggingEngine';
 import { CATEGORY_DEFINITIONS } from './regexTagDictionary';
 import {
   getDataRootDir,
+  resolveInsideDir,
   resolveFileInsideDir,
   sanitizeFileName,
   sanitizePathSegment,
@@ -143,7 +144,7 @@ export function autoTagResource(
 }
 
 const SUBDIRECTORIES = {
-  maps: ['Dungeons', 'Cities', 'Wilderness', 'Battlemaps', 'Taverns', 'Bosses', 'Castles', 'Caves', 'SciFi'],
+  maps: ['Dungeons', 'Cities', 'Wilderness', 'Battlemaps', 'Taverns', 'Villages', 'Houses', 'Bosses', 'Castles', 'Caves', 'SciFi', 'Generated'],
   props: ['Tokens', 'Furniture', 'Decorations', 'Monsters', 'NPCs', 'Loot', 'Buildings', 'Vehicles', 'Effects'],
   music: ['Combat', 'Tavern', 'Exploration', 'Boss', 'Dungeon', 'Ambient', 'Peaceful', 'Suspense', 'Epic'],
   sfx: ['Combat', 'Magic', 'Monsters', 'Environment', 'Traps', 'Game', 'Spells', 'UI', 'Weather'],
@@ -319,12 +320,21 @@ export class AssetDirectoryEngine {
       let totalMtimeSum = 0;
       let totalFilesCount = 0;
 
-      // 1. Scan Maps
+      // 1. Scan Maps (including empty category directories created on disk)
       const mapsRoot = path.join(this.assetsRoot, 'maps');
       if (fs.existsSync(mapsRoot)) {
+        try {
+          const topDirs = fs.readdirSync(mapsRoot, { withFileTypes: true });
+          for (const d of topDirs) {
+            if (d.isDirectory() && !d.name.startsWith('.')) {
+              mapCategoriesSet.add(d.name);
+            }
+          }
+        } catch {}
+
         this.scanDirectoryRecursive(mapsRoot, (fullPath, relPath, stat) => {
           const ext = path.extname(fullPath).toLowerCase();
-          const isImage = ['.png', '.jpg', '.jpeg', '.webp', '.svg'].includes(ext);
+          const isImage = ['.png', '.jpg', '.jpeg', '.webp', '.svg', '.gif'].includes(ext);
           const isVideo = ['.mp4', '.webm', '.m4v', '.mov'].includes(ext);
 
           if ((isImage || isVideo) && !path.basename(fullPath).startsWith('.')) {
@@ -744,6 +754,408 @@ export class AssetDirectoryEngine {
       url,
       category: cleanCat,
       filename: uniqueName,
+    };
+  }
+
+  /**
+   * Saves an uploaded file preserving nested subfolder hierarchy (e.g. from a folder upload or ZIP pack),
+   * deduplicates identical files so re-uploading a library doesn't create duplicates, and returns asset metadata.
+   */
+  public saveAssetWithSubpath(
+    section: 'maps' | 'props' | 'music' | 'sfx' | 'effects' | 'data',
+    relativeSubpath: string,
+    buffer: Buffer,
+    options?: { defaultCategory?: string; deduplicate?: boolean; preserveExactName?: boolean }
+  ): {
+    id: string;
+    filePath: string;
+    relativePath: string;
+    url: string;
+    category: string;
+    filename: string;
+    skippedDuplicate: boolean;
+    fileSize: number;
+    format: string;
+    type: 'image' | 'video';
+  } {
+    this.ensureCanonicalStructure();
+    const safeSection = sanitizePathSegment(section, 'maps') as
+      | 'maps'
+      | 'props'
+      | 'music'
+      | 'sfx'
+      | 'effects'
+      | 'data';
+    const sectionRoot = path.join(this.assetsRoot, safeSection);
+    if (!fs.existsSync(sectionRoot)) {
+      fs.mkdirSync(sectionRoot, { recursive: true });
+    }
+
+    const rawParts = String(relativeSubpath || '')
+      .replace(/\\/g, '/')
+      .split('/')
+      .map((s) => s.trim())
+      .filter((s) => s && s !== '.' && s !== '..');
+
+    // Strip redundant leading root folder prefixes like "assets/maps/..." or "<section>/..."
+    if (rawParts.length > 1 && ['assets', 'data_root', 'aethermap'].includes(rawParts[0].toLowerCase())) {
+      rawParts.shift();
+    }
+    if (rawParts.length > 1 && rawParts[0].toLowerCase() === safeSection.toLowerCase()) {
+      rawParts.shift();
+    }
+
+    const rawFilename = rawParts.pop() || 'asset.bin';
+    const cleanDefaultCat = sanitizePathSegment(
+      options?.defaultCategory && options.defaultCategory !== 'Без категории'
+        ? options.defaultCategory
+        : safeSection === 'data'
+        ? 'Uploads'
+        : 'Custom',
+      'Custom'
+    );
+
+    const cleanDirSegments = rawParts.map((seg) => sanitizePathSegment(seg, 'Custom')).filter(Boolean);
+    if (cleanDirSegments.length === 0) {
+      cleanDirSegments.push(cleanDefaultCat);
+    } else if (rawParts.length === 1 && cleanDirSegments[0] === 'Без категории') {
+      cleanDirSegments[0] = cleanDefaultCat;
+    }
+
+    const targetCategory = cleanDirSegments[0];
+    const targetDir = resolveInsideDir(sectionRoot, ...cleanDirSegments);
+    if (!targetDir) {
+      throw new Error('Rejected unsafe upload directory path');
+    }
+    if (!fs.existsSync(targetDir)) {
+      fs.mkdirSync(targetDir, { recursive: true });
+    }
+
+    const { base, ext } = sanitizeFileName(rawFilename, 'asset');
+    const safeExt = ext || '.bin';
+    let targetName = `${base}${safeExt}`;
+    let filePath = resolveFileInsideDir(targetDir, targetName);
+    if (!filePath) {
+      throw new Error('Rejected unsafe upload target path');
+    }
+
+    const incomingHash = crypto.createHash('sha256').update(buffer).digest('hex');
+    const deduplicate = options?.deduplicate !== false;
+
+    if (fs.existsSync(filePath)) {
+      try {
+        const existingBuf = fs.readFileSync(filePath);
+        const existingHash = crypto.createHash('sha256').update(existingBuf).digest('hex');
+        if (deduplicate && existingHash === incomingHash) {
+          const relFromSection = path.relative(sectionRoot, filePath).replace(/\\/g, '/');
+          const url = `/api/assets/file/${safeSection}/${encodeURIComponent(relFromSection)}`;
+          const isVideo = /\.(mp4|webm|mov|m4v|avi|mkv)$/i.test(targetName);
+          return {
+            id: `disk-map-${crypto.createHash('md5').update(relFromSection).digest('hex').substring(0, 10)}`,
+            filePath,
+            relativePath: relFromSection,
+            url,
+            category: targetCategory,
+            filename: targetName,
+            skippedDuplicate: true,
+            fileSize: existingBuf.length,
+            format: safeExt.replace('.', '').toUpperCase(),
+            type: isVideo ? 'video' : 'image',
+          };
+        }
+      } catch {
+        // Proceed with unique naming if existing file could not be read
+      }
+
+      if (!options?.preserveExactName) {
+        targetName = `${base}_${incomingHash.slice(0, 6)}${safeExt}`;
+        filePath = resolveFileInsideDir(targetDir, targetName);
+        if (!filePath) {
+          throw new Error('Rejected unsafe deduplicated path');
+        }
+      }
+    }
+
+    fs.writeFileSync(filePath, buffer);
+    this.cachedScan = null;
+
+    const relFromSection = path.relative(sectionRoot, filePath).replace(/\\/g, '/');
+    const url = `/api/assets/file/${safeSection}/${encodeURIComponent(relFromSection)}`;
+    const isVideo = /\.(mp4|webm|mov|m4v|avi|mkv)$/i.test(targetName);
+
+    return {
+      id: `disk-map-${crypto.createHash('md5').update(relFromSection).digest('hex').substring(0, 10)}`,
+      filePath,
+      relativePath: relFromSection,
+      url,
+      category: targetCategory,
+      filename: targetName,
+      skippedDuplicate: false,
+      fileSize: buffer.length,
+      format: safeExt.replace('.', '').toUpperCase(),
+      type: isVideo ? 'video' : 'image',
+    };
+  }
+
+  /**
+   * Saves any procedurally or AI-generated map (PNG/JPEG/WebP/SVG data URL) directly
+   * into `<DATA_DIR>/maps/<category>/` so it immediately appears in the persistent library.
+   */
+  public saveGeneratedMapFromDataUrl(
+    dataUrl: string,
+    name: string,
+    category: string = 'Generated'
+  ): {
+    id: string;
+    filePath: string;
+    relativePath: string;
+    url: string;
+    category: string;
+    filename: string;
+    fileSize: number;
+    format: string;
+    hash: string;
+    skippedDuplicate: boolean;
+  } {
+    if (!dataUrl || typeof dataUrl !== 'string') {
+      throw new Error('Missing map image dataUrl');
+    }
+
+    let ext = '.png';
+    let buffer: Buffer;
+
+    const base64Match = dataUrl.match(/^data:([^;]+);base64,(.+)$/i);
+    const utf8Match = dataUrl.match(/^data:([^;,]+)(?:;charset=[^,]+)?,([\s\S]+)$/i);
+
+    if (base64Match) {
+      const mime = base64Match[1].toLowerCase();
+      if (mime.includes('jpeg') || mime.includes('jpg')) ext = '.jpg';
+      else if (mime.includes('webp')) ext = '.webp';
+      else if (mime.includes('svg')) ext = '.svg';
+      else if (mime.includes('gif')) ext = '.gif';
+      buffer = Buffer.from(base64Match[2], 'base64');
+    } else if (utf8Match) {
+      const mime = utf8Match[1].toLowerCase();
+      if (mime.includes('svg')) ext = '.svg';
+      buffer = Buffer.from(decodeURIComponent(utf8Match[2]), 'utf8');
+    } else if (dataUrl.trim().startsWith('<svg')) {
+      ext = '.svg';
+      buffer = Buffer.from(dataUrl, 'utf8');
+    } else {
+      throw new Error('Unsupported generated map data format');
+    }
+
+    const contentHash = crypto.createHash('sha256').update(buffer).digest('hex');
+    const cleanName = sanitizeFileName(name || 'generated_map', 'generated_map').base;
+    const filename = `${cleanName}_${contentHash.slice(0, 6)}${ext}`;
+    const cleanCat = sanitizePathSegment(category || 'Generated', 'Generated');
+
+    const saved = this.saveAssetWithSubpath('maps', `${cleanCat}/${filename}`, buffer, {
+      defaultCategory: cleanCat,
+      deduplicate: true,
+      preserveExactName: true,
+    });
+
+    return {
+      ...saved,
+      hash: contentHash,
+    };
+  }
+
+  /**
+   * Creates a persistent category folder inside `<DATA_DIR>/<section>/<category>`
+   */
+  public createCategoryFolder(
+    section: 'maps' | 'props' | 'music' | 'sfx' | 'effects' | 'data',
+    categoryName: string
+  ): { category: string; path: string } {
+    this.ensureCanonicalStructure();
+    const safeSection = sanitizePathSegment(section, 'maps');
+    const cleanCat = sanitizePathSegment(categoryName, '');
+    if (!cleanCat || cleanCat === 'Без категории') {
+      throw new Error('Укажите корректное название папки категории');
+    }
+    const sectionRoot = path.join(this.assetsRoot, safeSection);
+    const targetDir = resolveInsideDir(sectionRoot, cleanCat);
+    if (!targetDir) {
+      throw new Error('Небезопасное имя категории');
+    }
+    if (!fs.existsSync(targetDir)) {
+      fs.mkdirSync(targetDir, { recursive: true });
+    }
+    this.cachedScan = null;
+    return { category: cleanCat, path: targetDir };
+  }
+
+  /**
+   * Moves an existing disk asset into another category folder under the same section
+   */
+  public moveAssetCategory(
+    section: 'maps' | 'props' | 'music' | 'sfx' | 'effects',
+    relativePathOrUrl: string,
+    targetCategory: string
+  ): { url: string; relativePath: string; category: string; filename: string } {
+    const safeSection = sanitizePathSegment(section, 'maps');
+    const sectionRoot = path.resolve(this.assetsRoot, safeSection);
+    let cleanRel = relativePathOrUrl;
+    const apiPrefix = `/api/assets/file/${safeSection}/`;
+    if (cleanRel.startsWith(apiPrefix)) {
+      cleanRel = decodeURIComponent(cleanRel.slice(apiPrefix.length));
+    }
+
+    const sourcePath = resolveFileInsideDir(sectionRoot, cleanRel);
+    if (!sourcePath || !fs.existsSync(sourcePath) || !fs.statSync(sourcePath).isFile()) {
+      throw new Error('Исходный файл на сервере не найден');
+    }
+
+    const cleanTargetCat = sanitizePathSegment(
+      targetCategory && targetCategory !== 'Без категории' ? targetCategory : 'Custom',
+      'Custom'
+    );
+    const targetDir = resolveInsideDir(sectionRoot, cleanTargetCat);
+    if (!targetDir) {
+      throw new Error('Недопустимая целевая категория');
+    }
+    if (!fs.existsSync(targetDir)) {
+      fs.mkdirSync(targetDir, { recursive: true });
+    }
+
+    const filename = path.basename(sourcePath);
+    let destPath = resolveFileInsideDir(targetDir, filename);
+    if (!destPath) {
+      throw new Error('Недопустимый путь назначения');
+    }
+
+    if (destPath !== sourcePath && fs.existsSync(destPath)) {
+      const parsed = path.parse(filename);
+      destPath = resolveFileInsideDir(targetDir, `${parsed.name}_${Date.now().toString(36)}${parsed.ext}`);
+      if (!destPath) {
+        throw new Error('Недопустимый путь назначения');
+      }
+    }
+
+    if (destPath !== sourcePath) {
+      try {
+        fs.renameSync(sourcePath, destPath);
+      } catch {
+        fs.copyFileSync(sourcePath, destPath);
+        fs.unlinkSync(sourcePath);
+      }
+    }
+
+    this.cachedScan = null;
+    const newRel = path.relative(sectionRoot, destPath).replace(/\\/g, '/');
+    return {
+      url: `/api/assets/file/${safeSection}/${encodeURIComponent(newRel)}`,
+      relativePath: newRel,
+      category: cleanTargetCat,
+      filename: path.basename(destPath),
+    };
+  }
+
+  /**
+   * Safely deletes a persisted file from `<DATA_DIR>` given an asset URL (`/api/assets/file/...` or `/api/ai/generated/...`)
+   * or explicit `{ section, relativePath }`.
+   */
+  public deleteAssetByUrlOrPath(
+    urlOrRelativePath: string,
+    sectionHint?: string
+  ): { deleted: boolean; section?: string; relativePath?: string } {
+    if (!urlOrRelativePath || typeof urlOrRelativePath !== 'string') {
+      return { deleted: false };
+    }
+
+    const cleanInput = urlOrRelativePath.split('?')[0].trim();
+
+    if (cleanInput.startsWith('/api/assets/file/')) {
+      const tail = cleanInput.slice('/api/assets/file/'.length);
+      const slashIdx = tail.indexOf('/');
+      if (slashIdx <= 0) return { deleted: false };
+      const section = sanitizePathSegment(tail.slice(0, slashIdx), '');
+      const rel = decodeURIComponent(tail.slice(slashIdx + 1));
+      const filePath = this.resolveSafeFilePath(section, rel);
+      if (!filePath) return { deleted: false };
+      fs.unlinkSync(filePath);
+      this.cachedScan = null;
+      return { deleted: true, section, relativePath: rel };
+    }
+
+    if (cleanInput.startsWith('/api/ai/generated/')) {
+      const filename = decodeURIComponent(cleanInput.slice('/api/ai/generated/'.length));
+      const aiDir = path.resolve(this.assetsRoot, 'ai-generated');
+      const target = resolveFileInsideDir(aiDir, filename);
+      if (target && fs.existsSync(target) && fs.statSync(target).isFile()) {
+        fs.unlinkSync(target);
+        this.cachedScan = null;
+        return { deleted: true, section: 'ai-generated', relativePath: filename };
+      }
+      return { deleted: false };
+    }
+
+    if (sectionHint) {
+      const safeSec = sanitizePathSegment(sectionHint, '');
+      if (safeSec) {
+        const filePath = this.resolveSafeFilePath(safeSec, cleanInput);
+        if (filePath) {
+          fs.unlinkSync(filePath);
+          this.cachedScan = null;
+          return { deleted: true, section: safeSec, relativePath: cleanInput };
+        }
+      }
+    }
+
+    return { deleted: false };
+  }
+
+  /**
+   * Returns disk storage breakdown inside `<DATA_DIR>` for Umbrel OS UI visibility.
+   */
+  public getStorageInfo(): {
+    rootPath: string;
+    isDockerDataDir: boolean;
+    totalBytes: number;
+    totalFiles: number;
+    mapCategories: string[];
+    sections: Record<string, { files: number; bytes: number }>;
+  } {
+    this.ensureCanonicalStructure();
+    const sectionsList = ['maps', 'props', 'music', 'sfx', 'effects', 'systems', 'lore', 'data'];
+    const sections: Record<string, { files: number; bytes: number }> = {};
+    let totalBytes = 0;
+    let totalFiles = 0;
+
+    for (const sec of sectionsList) {
+      let secFiles = 0;
+      let secBytes = 0;
+      const secDir = path.join(this.assetsRoot, sec);
+      this.scanDirectoryRecursive(secDir, (_full, _rel, stat) => {
+        secFiles++;
+        secBytes += stat.size;
+      });
+      sections[sec] = { files: secFiles, bytes: secBytes };
+      totalFiles += secFiles;
+      totalBytes += secBytes;
+    }
+
+    const mapCategories: string[] = [];
+    const mapsDir = path.join(this.assetsRoot, 'maps');
+    if (fs.existsSync(mapsDir)) {
+      try {
+        for (const entry of fs.readdirSync(mapsDir, { withFileTypes: true })) {
+          if (entry.isDirectory() && !entry.name.startsWith('.')) {
+            mapCategories.push(entry.name);
+          }
+        }
+      } catch {}
+    }
+
+    return {
+      rootPath: this.assetsRoot,
+      isDockerDataDir: Boolean(process.env.DATA_DIR),
+      totalBytes,
+      totalFiles,
+      mapCategories: mapCategories.sort(),
+      sections,
     };
   }
 

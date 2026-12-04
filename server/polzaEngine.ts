@@ -11,44 +11,36 @@ import {
   PolzaImageSize,
 } from '../src/types/polzaTypes';
 import { getDataSubDir } from './dataDirConfig';
+import {
+  buildAuthHeaders,
+  isLikelyLocalEndpoint,
+  resolveApiKey,
+  resolveBaseUrl,
+} from './openAiEndpointConfig';
 
 export const POLZA_AVAILABLE_MODELS: PolzaModelInfo[] = [
-  {
-    id: 'tongyi-mai/z-image',
-    name: 'Tongyi Mai Z-Image',
-    provider: 'Alibaba Cloud',
-    description: 'Универсальная быстрая модель с отличной детализацией фэнтези артов и портретов (по умолчанию).',
-    isDefault: true,
-    recommendedFor: 'Портреты NPC, монстры, предметы, локации',
-  },
-  {
-    id: 'google/gemini-2.5-flash-image',
-    name: 'Gemini 2.5 Flash Image',
-    provider: 'Google',
-    description: 'Новейшая визуальная модель с глубоким пониманием сложных промптов и текста.',
-    recommendedFor: 'Сложные сюжетные сцены, атмосферные локации, концепт-арт',
-  },
-  {
-    id: 'bytedance/seedream-4',
-    name: 'Seedream 4',
-    provider: 'ByteDance',
-    description: 'Высокохудожественная модель с яркой кинематографичной цветокоррекцией и фотореализмом.',
-    recommendedFor: 'Эпические пейзажи, кинематографичные сцены сражений, артефакты',
-  },
   {
     id: 'gpt-image-1',
     name: 'GPT Image 1',
     provider: 'OpenAI Compatible',
-    description: 'Продвинутая модель для генерации точных композиций с поддержкой прозрачного фона.',
-    recommendedFor: 'Токены для стола, изолированные предметы, иконки',
+    description: 'Универсальная модель генерации изображений по OpenAI-совместимому API.',
+    isDefault: true,
+    recommendedFor: 'Токены, портреты, предметы, сцены',
     supportsTransparentBg: true,
   },
   {
     id: 'dall-e-3',
     name: 'DALL-E 3',
     provider: 'OpenAI',
-    description: 'Классическая модель с точным следованием стилям Vivid и Natural.',
-    recommendedFor: 'Иллюстрации к правилам, книжный стиль D&D',
+    description: 'Модель высокой детализации для фэнтези иллюстраций и карт.',
+    recommendedFor: 'Сложные сцены и иллюстрации',
+  },
+  {
+    id: 'flux-1-schnell',
+    name: 'FLUX.1 Schnell (LocalAI / Comfy / Bridge)',
+    provider: 'Local OpenAI Compatible',
+    description: 'Быстрая локальная модель через OpenAI-совместимый мост.',
+    recommendedFor: 'Локальная генерация без облачных лимитов',
   },
 ];
 
@@ -58,11 +50,10 @@ export class PolzaEngine {
   }
 
   /**
-   * Resolve active API Key: from request body > process.env.POLZA_AI_API_KEY
+   * Resolve active API Key: from request body > stored config > env
    */
   public getApiKey(customKey?: string): string {
-    const key = (customKey || process.env.POLZA_AI_API_KEY || '').trim();
-    return key;
+    return resolveApiKey(customKey);
   }
 
   /**
@@ -213,24 +204,21 @@ export class PolzaEngine {
   }
 
   /**
-   * Execute Polza.ai image generation API request
+   * Execute universal OpenAI-compatible image generation API request (/v1/images/generations)
    */
   public async generateImage(req: PolzaGenerateRequest): Promise<PolzaGenerateResponse> {
-    const apiKey = this.getApiKey(req.customApiKey);
-    const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
+    const baseUrl = resolveBaseUrl(req.baseUrl);
+    const apiKey = resolveApiKey(req.customApiKey);
+    const isLocal = isLikelyLocalEndpoint(baseUrl);
 
-    if (!apiKey) {
-      if (geminiKey) {
-        console.log(`[PolzaEngine] POLZA_AI_API_KEY is not set. Using Gemini Imagen API fallback...`);
-        return await this.generateWithGeminiImagenFallback(req, geminiKey);
-      }
+    if (!apiKey && !isLocal && baseUrl.includes('api.openai.com')) {
       return {
         success: false,
-        error: 'API ключ Polza AI не настроен. Укажите POLZA_AI_API_KEY в .env или введите ключ в окне генерации.',
+        error: 'Укажите API ключ для выбранного облачного провайдера или выберите локальный URL (например, LocalAI / Ollama / llama.cpp).',
       };
     }
 
-    const model = req.model || 'tongyi-mai/z-image';
+    const model = (req.model || 'gpt-image-1').trim();
     const prompt = req.prompt.trim();
     if (!prompt) {
       return {
@@ -239,67 +227,76 @@ export class PolzaEngine {
       };
     }
 
-    const payload: Record<string, any> = {
-      model,
-      prompt,
-      size: req.size || '1024x1024',
-      quality: req.quality || 'high',
-      response_format: req.response_format || 'url',
+    const buildImagePayload = (minimal: boolean): Record<string, any> => {
+      const payload: Record<string, any> = {
+        model,
+        prompt,
+      };
+      if (req.size && req.size !== 'auto') {
+        payload.size = req.size;
+      }
+      if (!minimal) {
+        if (req.response_format) {
+          payload.response_format = req.response_format;
+        }
+        if (req.quality && req.quality !== 'auto') {
+          payload.quality = req.quality;
+        }
+        if (req.style && model === 'dall-e-3') {
+          payload.style = req.style;
+        }
+        if (req.background && model === 'gpt-image-1') {
+          payload.background = req.background;
+        }
+      }
+      return payload;
     };
 
-    if (req.style && model === 'dall-e-3') {
-      payload.style = req.style;
-    }
-
-    if (req.background && model === 'gpt-image-1') {
-      payload.background = req.background;
-    }
-
     try {
-      console.log(`[PolzaEngine] Calling Polza AI generations with model: ${model}, size: ${payload.size}`);
+      const endpointUrl = `${baseUrl}/images/generations`;
+      const headers = buildAuthHeaders(apiKey);
 
-      const response = await fetch('https://polza.ai/api/v2/images/generations', {
+      let response = await fetch(endpointUrl, {
         method: 'POST',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(payload),
+        headers,
+        body: JSON.stringify(buildImagePayload(false)),
       });
+
+      // Some OpenAI-compatible local bridges reject quality/response_format params — retry with minimal OpenAI payload
+      if (!response.ok && (response.status === 400 || response.status === 422)) {
+        response = await fetch(endpointUrl, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(buildImagePayload(true)),
+        });
+      }
 
       const responseText = await response.text();
       let data: any;
       try {
         data = JSON.parse(responseText);
-      } catch (parseErr) {
-        console.error('[PolzaEngine] Response parsing error:', responseText);
+      } catch {
         return {
           success: false,
-          error: `Ошибка ответа Polza AI (HTTP ${response.status}): ${responseText.slice(0, 200)}`,
+          error: `Ошибка ответа от ${endpointUrl} (HTTP ${response.status}): ${responseText.slice(0, 200)}`,
         };
       }
 
       if (!response.ok) {
-        const errorMsg = data?.error?.message || data?.message || `HTTP ${response.status}`;
-        if ((response.status === 401 || response.status === 403 || response.status === 404) && geminiKey) {
-          console.warn(`[PolzaEngine] Polza AI key/endpoint issue (${response.status}). Falling back to Gemini Imagen...`);
-          return await this.generateWithGeminiImagenFallback(req, geminiKey);
-        }
+        const errorMsg = data?.error?.message || data?.message || data?.detail || `HTTP ${response.status}`;
         return {
           success: false,
-          error: `Ошибка Polza AI: ${errorMsg}`,
+          error: `Ошибка AI-провайдера (${response.status}): ${errorMsg}`,
           raw: data,
         };
       }
 
-      // Check if immediate synchronous result
       if (Array.isArray(data?.data) && data.data.length > 0) {
         const processedData = [];
 
         for (const item of data.data) {
           const itemResult: any = { ...item };
 
-          // If URL provided and saveToDisk requested or URL needs local caching
           if (item.url && req.saveToDisk !== false) {
             const saved = await this.saveRemoteImageToDisk(item.url, req.entityContext?.name || 'art');
             if (saved) {
@@ -308,7 +305,6 @@ export class PolzaEngine {
             }
           }
 
-          // If base64 provided
           if (item.b64_json && req.saveToDisk !== false) {
             const saved = await this.saveBase64ImageToDisk(item.b64_json, req.entityContext?.name || 'art');
             if (saved) {
@@ -330,7 +326,6 @@ export class PolzaEngine {
         };
       }
 
-      // Async timeout response (>120s) -> pending taskId
       if (data?.id && (data?.status === 'pending' || data?.status === 'processing')) {
         return {
           success: true,
@@ -343,24 +338,24 @@ export class PolzaEngine {
 
       return {
         success: false,
-        error: 'Неизвестный формат ответа от Polza AI',
+        error: `Неожиданный формат ответа от ${endpointUrl}`,
         raw: data,
       };
     } catch (err: any) {
-      console.error('[PolzaEngine] Network or execution error:', err);
-      if (geminiKey) {
-        console.warn('[PolzaEngine] Network error with Polza AI. Falling back to Gemini Imagen...');
+      console.error('[OpenAiImageEngine] Network or execution error:', err);
+      const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
+      if (geminiKey && !req.baseUrl) {
         return await this.generateWithGeminiImagenFallback(req, geminiKey);
       }
       return {
         success: false,
-        error: err.message || 'Ошибка сети при обращении к Polza AI',
+        error: err?.message || `Ошибка сети при обращении к ${baseUrl}`,
       };
     }
   }
 
   /**
-   * Fallback image generation using Gemini Imagen API
+   * Optional legacy fallback when GEMINI_API_KEY is configured and no custom endpoint was specified
    */
   private async generateWithGeminiImagenFallback(req: PolzaGenerateRequest, geminiKey: string): Promise<PolzaGenerateResponse> {
     try {
@@ -378,7 +373,7 @@ export class PolzaEngine {
       const base64Bytes = imageResult.generatedImages?.[0]?.image?.imageBytes;
       if (base64Bytes) {
         const buffer = Buffer.from(base64Bytes, 'base64');
-        const fileName = `gemini_${Date.now()}_${Math.random().toString(36).substring(2, 7)}.jpg`;
+        const fileName = `ai_${Date.now()}_${Math.random().toString(36).substring(2, 7)}.jpg`;
         const localPath = path.join(this.getStorageDir(), fileName);
         fs.writeFileSync(localPath, buffer);
         const relativeUrl = `/api/assets/file/data/ai-generated/${fileName}`;
@@ -393,80 +388,20 @@ export class PolzaEngine {
           }],
         };
       }
-      throw new Error('No image bytes returned from Imagen model');
+      throw new Error('No image bytes returned');
     } catch (err: any) {
-      console.error('[PolzaEngine] Gemini Imagen fallback error:', err);
       return {
         success: false,
-        error: `API ключ Polza AI не настроен или недействителен. Ошибка fallback Imagen: ${err.message || String(err)}`,
+        error: `Ошибка генерации изображения: ${err.message || String(err)}`,
       };
     }
   }
 
-  /**
-   * Check async media task status: GET /v2/media/{id} or /v1/media/{id}
-   */
-  public async checkMediaStatus(taskId: string, customApiKey?: string): Promise<any> {
-    const apiKey = this.getApiKey(customApiKey);
-    if (!apiKey) {
-      return { success: false, error: 'API ключ не найден' };
-    }
-
-    try {
-      // Try v2 media status endpoint first
-      let res = await fetch(`https://polza.ai/api/v2/media/${taskId}`, {
-        headers: { Authorization: `Bearer ${apiKey}` },
-      });
-
-      if (!res.ok && res.status === 404) {
-        // Fallback to v1 media endpoint
-        res = await fetch(`https://polza.ai/api/v1/media/${taskId}`, {
-          headers: { Authorization: `Bearer ${apiKey}` },
-        });
-      }
-
-      const data = await res.json();
-      if (!res.ok) {
-        return {
-          success: false,
-          error: data?.error?.message || data?.message || `HTTP ${res.status}`,
-        };
-      }
-
-      // If status completed and URL is available
-      if (data.status === 'completed' && Array.isArray(data.data)) {
-        const processedData = [];
-        for (const item of data.data) {
-          const itemResult: any = { ...item };
-          if (item.url) {
-            const saved = await this.saveRemoteImageToDisk(item.url, 'async_art');
-            if (saved) {
-              itemResult.localAssetUrl = saved.localAssetUrl;
-              itemResult.localFilePath = saved.filePath;
-            }
-          }
-          processedData.push(itemResult);
-        }
-        return {
-          success: true,
-          id: taskId,
-          status: 'completed',
-          data: processedData,
-        };
-      }
-
-      return {
-        success: true,
-        id: taskId,
-        status: data.status || 'processing',
-        raw: data,
-      };
-    } catch (err: any) {
-      return {
-        success: false,
-        error: err.message || 'Ошибка проверки статуса генерации',
-      };
-    }
+  public async checkMediaStatus(_taskId: string, _customApiKey?: string): Promise<any> {
+    return {
+      success: false,
+      error: 'Асинхронный поллинг задач не требуется для стандартного OpenAI API.',
+    };
   }
 
   /**

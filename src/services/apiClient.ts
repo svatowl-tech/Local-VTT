@@ -251,7 +251,11 @@ export async function saveVaultStateServer(items: any[], categories: string[]): 
   }
 }
 
-export async function uploadCustomMap(file: File, category?: string): Promise<MapItem> {
+export async function uploadCustomMap(
+  file: File,
+  category?: string,
+  options?: { addToWorkspace?: boolean }
+): Promise<MapItem> {
   const mapId = `custom-map-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
   const isVideo = file.type.startsWith('video/') || /\.(mp4|webm|mov|m4v|avi|mkv)$/i.test(file.name);
 
@@ -286,6 +290,7 @@ export async function uploadCustomMap(file: File, category?: string): Promise<Ma
 
   // 2. Upload file to Umbrel / Express server first so all browsers/devices stream from server disk
   let serverDataUrl = '';
+  let resolvedCategory = category || 'Custom';
   try {
     const formData = new FormData();
     if (category) {
@@ -303,6 +308,7 @@ export async function uploadCustomMap(file: File, category?: string): Promise<Ma
     if (data && data.parsedMedia) {
       serverDataUrl = data.parsedMedia.dataUrl || '';
       if (data.parsedMedia.hash) fileHash = data.parsedMedia.hash;
+      if (data.parsedMedia.category) resolvedCategory = data.parsedMedia.category;
     }
   } catch (err) {
     // Backend offline / desktop static mode -> fall back to IndexedDB
@@ -335,14 +341,19 @@ export async function uploadCustomMap(file: File, category?: string): Promise<Ma
     fileSize: file.size,
     format: file.name.split('.').pop()?.toUpperCase() || (isVideo ? 'MP4' : 'PNG'),
     gridSize: 50,
-    category: category || 'Без категории',
+    category: resolvedCategory === 'Без категории' ? 'Custom' : resolvedCategory,
   };
 
   // Register in library catalog so it immediately appears in all categories/modals
-  mapLibraryCatalog.mergeLibraryMaps([mapItem], category ? [category] : undefined);
+  mapLibraryCatalog.mergeLibraryMaps(
+    [mapItem],
+    mapItem.category ? [mapItem.category] : undefined
+  );
 
-  // Add to active workspace canvas
-  await addMapToWorkspace(mapItem);
+  // Add to active workspace canvas unless caller requested library-only import
+  if (options?.addToWorkspace !== false) {
+    await addMapToWorkspace(mapItem);
+  }
   return mapItem;
 }
 
@@ -647,3 +658,314 @@ export async function updateLayersConfig(layersConfig: Partial<LayerStackConfig>
 
   return { success: true, layersConfig: newLayersConfig };
 }
+
+export interface ServerStorageInfo {
+  rootPath: string;
+  isDockerDataDir: boolean;
+  totalBytes: number;
+  totalFiles: number;
+  mapCategories: string[];
+  sections: Record<string, { files: number; bytes: number }>;
+}
+
+export async function fetchServerStorageInfo(): Promise<ServerStorageInfo | null> {
+  try {
+    const res = await fetchWithTimeout('/api/assets/storage-info', {}, 5000);
+    const data = await safeParseJson<ServerStorageInfo & { success?: boolean }>(res);
+    if (data && data.rootPath) {
+      return data;
+    }
+  } catch {
+    // Offline or non-server runtime
+  }
+  return null;
+}
+
+export async function createServerCategory(
+  section: 'maps' | 'props' | 'music' | 'sfx' | 'effects' | 'data',
+  category: string
+): Promise<{ success: boolean; category: string; mapCategories?: string[]; error?: string }> {
+  try {
+    const res = await fetchWithTimeout('/api/assets/categories', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ section, category }),
+    }, 8000);
+    const data = await res.json();
+    if (data?.success) {
+      if (section === 'maps' && Array.isArray(data.mapCategories)) {
+        mapLibraryCatalog.setCategories(
+          Array.from(new Set([...mapLibraryCatalog.getCategories(), ...data.mapCategories]))
+        );
+      }
+      return data;
+    }
+    return { success: false, category, error: data?.error || 'Ошибка создания папки' };
+  } catch (err: any) {
+    return { success: false, category, error: err?.message || 'Сервер недоступен' };
+  }
+}
+
+export async function moveServerAssetCategory(
+  section: 'maps' | 'props' | 'music' | 'sfx' | 'effects',
+  urlOrPath: string,
+  targetCategory: string
+): Promise<{ success: boolean; url?: string; category?: string; relativePath?: string; error?: string }> {
+  try {
+    const res = await fetchWithTimeout('/api/assets/move', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ section, url: urlOrPath, targetCategory }),
+    }, 10000);
+    const data = await res.json();
+    return data;
+  } catch (err: any) {
+    return { success: false, error: err?.message || 'Не удалось переместить файл на сервере' };
+  }
+}
+
+export async function deleteServerAsset(
+  urlOrPath: string,
+  section?: string
+): Promise<{ success: boolean; deleted?: boolean; error?: string }> {
+  try {
+    const res = await fetchWithTimeout('/api/assets/delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: urlOrPath, section }),
+    }, 10000);
+    const data = await res.json();
+    return data;
+  } catch (err: any) {
+    return { success: false, error: err?.message || 'Не удалось удалить файл с сервера' };
+  }
+}
+
+export interface BatchUploadEntry {
+  file: File;
+  relativePath?: string;
+}
+
+export interface BatchUploadResult {
+  success: boolean;
+  uploadedCount: number;
+  skippedCount: number;
+  ignoredCount: number;
+  items: any[];
+  error?: string;
+}
+
+export async function uploadBatchAssetsToServer(
+  entries: BatchUploadEntry[],
+  options: {
+    section?: 'maps' | 'props' | 'music' | 'sfx' | 'effects' | 'data';
+    category?: string;
+    autoDetectSections?: boolean;
+    chunkSize?: number;
+    onProgress?: (processed: number, total: number, currentLabel?: string) => void;
+  } = {}
+): Promise<BatchUploadResult> {
+  const total = entries.length;
+  if (total === 0) {
+    return { success: true, uploadedCount: 0, skippedCount: 0, ignoredCount: 0, items: [] };
+  }
+
+  const chunkSize = options.chunkSize || 20;
+  const section = options.section || 'maps';
+  const category = options.category || 'Custom';
+  let uploadedCount = 0;
+  let skippedCount = 0;
+  let ignoredCount = 0;
+  const allItems: any[] = [];
+
+  for (let i = 0; i < total; i += chunkSize) {
+    const chunk = entries.slice(i, i + chunkSize);
+    const formData = new FormData();
+    formData.append('section', section);
+    formData.append('category', category);
+    formData.append('autoDetectSections', String(Boolean(options.autoDetectSections)));
+
+    const relPaths = chunk.map((c) => c.relativePath || c.file.webkitRelativePath || c.file.name);
+    formData.append('relativePaths', JSON.stringify(relPaths));
+    chunk.forEach((c) => formData.append('files', c.file));
+
+    options.onProgress?.(i, total, chunk[0]?.file.name);
+
+    const res = await fetchWithTimeout('/api/assets/upload-batch', {
+      method: 'POST',
+      body: formData,
+    }, 300000);
+
+    const data = await res.json();
+    if (!res.ok || !data?.success) {
+      throw new Error(data?.error || `Ошибка пакетной загрузки (HTTP ${res.status})`);
+    }
+
+    uploadedCount += Number(data.uploadedCount || 0);
+    skippedCount += Number(data.skippedCount || 0);
+    ignoredCount += Number(data.ignoredCount || 0);
+    if (Array.isArray(data.items)) {
+      allItems.push(...data.items);
+    }
+  }
+
+  options.onProgress?.(total, total);
+
+  // Immediately register uploaded map items in the local library catalog
+  const uploadedMapItems: MapItem[] = allItems
+    .filter((item) => item.section === 'maps')
+    .map((item) => ({
+      id: item.id || `disk-map-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      name: String(item.filename || 'Карта').replace(/\.[^/.]+$/, ''),
+      type: item.type === 'video' ? 'video' : 'image',
+      url: item.url,
+      thumbnailUrl: item.url,
+      width: 1920,
+      height: 1080,
+      aspectRatio: 16 / 9,
+      position: { x: 0, y: 0 },
+      scale: { x: 1, y: 1 },
+      rotation: 0,
+      zIndex: 0,
+      opacity: 1,
+      hash: item.id || item.relativePath || item.url,
+      fileSize: item.fileSize || 0,
+      format: item.format || 'PNG',
+      category: item.category || category,
+      layer: 'background',
+      gridSize: 50,
+    }));
+
+  if (uploadedMapItems.length > 0) {
+    const cats = Array.from(new Set(uploadedMapItems.map((m) => m.category || 'Custom')));
+    mapLibraryCatalog.mergeLibraryMaps(uploadedMapItems, cats);
+  }
+
+  return {
+    success: true,
+    uploadedCount,
+    skippedCount,
+    ignoredCount,
+    items: allItems,
+  };
+}
+
+export async function uploadZipLibraryToServer(
+  archiveFile: File,
+  options: { section?: 'maps' | 'props' | 'music' | 'sfx' | 'effects'; category?: string } = {}
+): Promise<BatchUploadResult> {
+  const formData = new FormData();
+  formData.append('section', options.section || 'maps');
+  formData.append('category', options.category || 'Custom');
+  formData.append('archive', archiveFile);
+
+  const res = await fetchWithTimeout('/api/assets/upload-zip', {
+    method: 'POST',
+    body: formData,
+  }, 300000);
+
+  const data = await res.json();
+  if (!res.ok || !data?.success) {
+    throw new Error(data?.error || `Ошибка импорта ZIP-архива (HTTP ${res.status})`);
+  }
+
+  const allItems = Array.isArray(data.items) ? data.items : [];
+  const uploadedMapItems: MapItem[] = allItems
+    .filter((item: any) => item.section === 'maps')
+    .map((item: any) => ({
+      id: item.id || `disk-map-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      name: String(item.filename || 'Карта').replace(/\.[^/.]+$/, ''),
+      type: item.type === 'video' ? 'video' : 'image',
+      url: item.url,
+      thumbnailUrl: item.url,
+      width: 1920,
+      height: 1080,
+      aspectRatio: 16 / 9,
+      position: { x: 0, y: 0 },
+      scale: { x: 1, y: 1 },
+      rotation: 0,
+      zIndex: 0,
+      opacity: 1,
+      hash: item.id || item.relativePath || item.url,
+      fileSize: item.fileSize || 0,
+      format: item.format || 'PNG',
+      category: item.category || options.category || 'Custom',
+      layer: 'background',
+      gridSize: 50,
+    }));
+
+  if (uploadedMapItems.length > 0) {
+    const cats = Array.from(new Set(uploadedMapItems.map((m) => m.category || 'Custom')));
+    mapLibraryCatalog.mergeLibraryMaps(uploadedMapItems, cats);
+  }
+
+  return {
+    success: true,
+    uploadedCount: Number(data.uploadedCount || 0),
+    skippedCount: Number(data.skippedCount || 0),
+    ignoredCount: Number(data.ignoredCount || 0),
+    items: allItems,
+  };
+}
+
+export async function saveGeneratedMapToDisk(
+  dataUrl: string,
+  name: string,
+  category: string,
+  meta?: { width?: number; height?: number; gridSize?: number; displayName?: string }
+): Promise<{
+  id: string;
+  url: string;
+  category: string;
+  relativePath: string;
+  filename: string;
+  fileSize: number;
+  format: string;
+  hash: string;
+} | null> {
+  if (!dataUrl || (!dataUrl.startsWith('data:') && !dataUrl.trim().startsWith('<svg'))) {
+    return null;
+  }
+
+  try {
+    const res = await fetchWithTimeout('/api/assets/save-generated-map', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dataUrl, name, category }),
+    }, 30000);
+
+    const data = await safeParseJson<any>(res);
+    if (data?.success && data?.url) {
+      const w = meta?.width || 1600;
+      const h = meta?.height || 1200;
+      const catalogItem: MapItem = {
+        id: data.id || `gen-map-${Date.now()}`,
+        name: meta?.displayName || name,
+        type: 'image',
+        url: data.url,
+        thumbnailUrl: data.url,
+        width: w,
+        height: h,
+        aspectRatio: w / h,
+        position: { x: 0, y: 0 },
+        scale: { x: 1, y: 1 },
+        rotation: 0,
+        zIndex: 0,
+        opacity: 1,
+        hash: data.hash || data.id || data.url,
+        fileSize: data.fileSize || 0,
+        format: data.format || 'PNG',
+        gridSize: meta?.gridSize || 70,
+        category: data.category || category,
+        layer: 'background',
+      };
+
+      mapLibraryCatalog.mergeLibraryMaps([catalogItem], [catalogItem.category || category]);
+      return data;
+    }
+  } catch (err) {
+    console.warn('[saveGeneratedMapToDisk] Server save failed, keeping local dataUrl:', err);
+  }
+  return null;
+}
+

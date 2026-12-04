@@ -22,7 +22,7 @@ export const PolzaGenerateButton: React.FC<PolzaGenerateButtonProps> = ({
 }) => {
   const [isModalOpen, setIsModalOpen] = useState(false);
 
-  const defaultLabel = label || 'Polza AI Арт';
+  const defaultLabel = label || 'AI Арт';
 
   return (
     <>
@@ -34,7 +34,7 @@ export const PolzaGenerateButton: React.FC<PolzaGenerateButtonProps> = ({
             setIsModalOpen(true);
           }}
           className={`p-1.5 rounded-lg bg-zinc-900/80 hover:bg-amber-500/20 border border-zinc-800 hover:border-amber-500/40 text-amber-400 hover:text-amber-300 transition-colors shadow-xs ${className}`}
-          title="Сгенерировать иллюстрацию в Polza AI"
+          title="Сгенерировать иллюстрацию через AI (OpenAI API)"
         >
           <Sparkles className="w-3.5 h-3.5" />
         </button>
@@ -48,7 +48,7 @@ export const PolzaGenerateButton: React.FC<PolzaGenerateButtonProps> = ({
             setIsModalOpen(true);
           }}
           className={`px-2 py-0.5 rounded-full text-[10px] font-medium bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 hover:border-amber-500/50 text-amber-400 flex items-center space-x-1 transition-all ${className}`}
-          title="Сгенерировать иллюстрацию в Polza AI"
+          title="Сгенерировать иллюстрацию через AI (OpenAI API)"
         >
           <Sparkles className="w-2.5 h-2.5" />
           <span>{defaultLabel}</span>

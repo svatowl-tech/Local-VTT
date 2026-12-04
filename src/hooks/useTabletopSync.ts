@@ -55,7 +55,11 @@ export function useTabletopSync() {
   // Initial load from IndexedDB or Backend + real-time WebSocket & BroadcastChannel sync
   useEffect(() => {
     let mounted = true;
-    const role = tauriWindowManager.isPlayerWindow() ? 'player' : 'master';
+    const role = tauriWindowManager.isPlayerWindow()
+      ? 'player'
+      : tauriWindowManager.isRemoteWindow()
+      ? 'remote'
+      : 'master';
     wsSyncClient.start(role);
 
     async function init() {

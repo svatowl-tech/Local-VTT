@@ -1,27 +1,28 @@
-export type PolzaModelId =
-  | 'tongyi-mai/z-image'
-  | 'google/gemini-2.5-flash-image'
-  | 'bytedance/seedream-4'
-  | 'gpt-image-1'
-  | 'dall-e-3';
+export type PolzaModelId = string;
 
-export type PolzaTextModelId =
-  | 'deepseek/deepseek-r1-distill-llama-70b'
-  | 'google/gemma-3-27b-it'
-  | 'openai/gpt-oss-20b'
-  | 'deepseek/deepseek-chat'
-  | 'openai/gpt-4o'
-  | 'anthropic/claude-3-5-sonnet'
-  | string;
+export type PolzaTextModelId = string;
 
-export interface PolzaTextModelInfo {
+export interface OpenAiModelItem {
   id: string;
   name: string;
   provider: string;
-  description: string;
+  description?: string;
   isDefault?: boolean;
-  recommendedFor: string;
+  recommendedFor?: string;
   supportsReasoning?: boolean;
+  supportsTransparentBg?: boolean;
+}
+
+export interface OpenAiEndpointConfig {
+  baseUrl: string;
+  apiKey?: string;
+  textModel: string;
+  imageModel: string;
+}
+
+export interface PolzaTextModelInfo extends OpenAiModelItem {
+  description: string;
+  recommendedFor: string;
 }
 
 export type PolzaImageSize =
@@ -104,6 +105,7 @@ export interface PolzaGenerateRequest {
   style?: PolzaStyle;
   background?: PolzaBackground;
   response_format?: PolzaResponseFormat;
+  baseUrl?: string;
   customApiKey?: string;
   entityContext?: PolzaEntityContext;
   saveToDisk?: boolean;
@@ -211,6 +213,7 @@ export interface PolzaDataGenOptions {
 export interface PolzaDataGenRequest {
   model?: PolzaTextModelId;
   options: PolzaDataGenOptions;
+  baseUrl?: string;
   customApiKey?: string;
   temperature?: number;
   maxTokens?: number;

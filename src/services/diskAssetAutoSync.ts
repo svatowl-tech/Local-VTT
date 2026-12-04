@@ -50,7 +50,7 @@ export interface DiskSyncState {
 }
 
 type SyncListener = (state: DiskSyncState) => void;
-type MapsUpdateCallback = (maps: MapItem[], categories: string[]) => void;
+type MapsUpdateCallback = (maps: MapItem[], categories: string[], isServerSync?: boolean) => void;
 type PropsUpdateCallback = (props: any[]) => void;
 
 class DiskAssetAutoSyncService {
@@ -66,6 +66,7 @@ class DiskAssetAutoSyncService {
 
   private mapsUpdateCallback: MapsUpdateCallback | null = null;
   private propsUpdateCallback: PropsUpdateCallback | null = null;
+  private initialServerSyncTriggered: boolean = false;
 
   private stats: DiskSyncState['stats'] = {
     mapsCount: 0,
@@ -83,6 +84,7 @@ class DiskAssetAutoSyncService {
     if (typeof window !== 'undefined') {
       wsSyncClient.subscribeEvents((event) => {
         if (event.type === 'ASSETS_UPDATED') {
+          this.serverRevision = '';
           setTimeout(() => {
             this.manualSync().catch(() => {});
           }, 250);
@@ -94,6 +96,16 @@ class DiskAssetAutoSyncService {
   public registerCallbacks(mapsCb: MapsUpdateCallback, propsCb?: PropsUpdateCallback): void {
     this.mapsUpdateCallback = mapsCb;
     if (propsCb) this.propsUpdateCallback = propsCb;
+
+    // On remote Umbrel browsers (without local handle), immediately populate catalog from server disk on startup
+    if (typeof window !== 'undefined' && !this.initialServerSyncTriggered) {
+      this.initialServerSyncTriggered = true;
+      setTimeout(() => {
+        if (!this.isSyncing) {
+          this.manualSync().catch(() => {});
+        }
+      }, 300);
+    }
   }
 
   public subscribe(listener: SyncListener): () => void {
@@ -539,8 +551,8 @@ class DiskAssetAutoSyncService {
         hasNewContent = true;
       }
 
-      // 3. Update Maps in Workspace State
-      if (scanData.maps && scanData.maps.length > 0 && this.mapsUpdateCallback) {
+      // 3. Update Maps in Workspace State (always reconcile even when empty so deletions/new categories sync)
+      if (Array.isArray(scanData.maps) && this.mapsUpdateCallback) {
         const mappedItems: MapItem[] = scanData.maps.map((m: any) => ({
           id: m.id,
           name: m.name,
@@ -563,8 +575,8 @@ class DiskAssetAutoSyncService {
           tags: m.tags,
         }));
 
-        this.mapsUpdateCallback(mappedItems, scanData.mapCategories || []);
-        hasNewContent = true;
+        this.mapsUpdateCallback(mappedItems, scanData.mapCategories || [], true);
+        if (mappedItems.length > 0) hasNewContent = true;
       }
 
       // 4. Update Props in Workspace

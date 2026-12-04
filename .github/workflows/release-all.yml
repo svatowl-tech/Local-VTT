@@ -1,0 +1,133 @@
+name: Release All Platforms (Desktop + GitHub Release + Umbrel Manifest)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version without leading v (e.g. 1.0.1)'
+        required: true
+        type: string
+      notes:
+        description: 'Release notes (optional)'
+        required: false
+        default: 'Обновление AetherMap: улучшения синхронизации, серверной стабильности и интерфейса.'
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  prepare-release:
+    name: Prepare Version & GitHub Release
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.ver.outputs.tag }}
+      version: ${{ steps.ver.outputs.version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve version & update manifests
+        id: ver
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            VER="${{ github.event.inputs.version }}"
+            VER="${VER#v}"
+            TAG="v${VER}"
+            node -e '
+              const fs = require("fs");
+              const ver = process.argv[1];
+              const notes = process.argv[2];
+
+              const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+              pkg.version = ver;
+              fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
+
+              const tauriConf = JSON.parse(fs.readFileSync("src-tauri/tauri.conf.json", "utf8"));
+              tauriConf.version = ver;
+              fs.writeFileSync("src-tauri/tauri.conf.json", JSON.stringify(tauriConf, null, 2) + "\n");
+
+              let cargo = fs.readFileSync("src-tauri/Cargo.toml", "utf8");
+              cargo = cargo.replace(/^version\s*=\s*"[^"]+"/m, `version = "${ver}"`);
+              fs.writeFileSync("src-tauri/Cargo.toml", cargo);
+
+              let umbrel = fs.readFileSync("aethermap-aethermap/umbrel-app.yml", "utf8");
+              umbrel = umbrel.replace(/^version:\s*"[^"]+"/m, `version: "${ver}"`);
+              if (notes) {
+                const indented = notes.split(/\r?\n/).map(l => "  " + l).join("\n");
+                umbrel = umbrel.replace(/releaseNotes:\s*>-[\s\S]*$/, `releaseNotes: >-\n${indented}\n`);
+              }
+              fs.writeFileSync("aethermap-aethermap/umbrel-app.yml", umbrel);
+            ' "${VER}" "${{ github.event.inputs.notes }}"
+
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add package.json src-tauri/tauri.conf.json src-tauri/Cargo.toml aethermap-aethermap/umbrel-app.yml
+            git commit -m "chore(release): ${TAG}" || true
+            git push origin HEAD:main
+            git tag -f "${TAG}"
+            git push origin "refs/tags/${TAG}" --force
+          else
+            TAG="${{ github.ref_name }}"
+            VER="${TAG#v}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+
+  build-desktop:
+    name: Build Tauri Desktop (${{ matrix.platform }})
+    needs: prepare-release
+    runs-on: ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: ubuntu-22.04
+            args: ''
+          - platform: windows-latest
+            args: ''
+          - platform: macos-latest
+            args: '--target universal-apple-darwin'
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare-release.outputs.tag }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Add macOS universal Rust targets
+        if: matrix.platform == 'macos-latest'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - name: Install Linux dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+
+      - name: Install npm dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Build & Upload Tauri Desktop Bundles to Release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ needs.prepare-release.outputs.tag }}
+          releaseName: "AetherMap ${{ needs.prepare-release.outputs.tag }}"
+          releaseBody: "Автоматический релиз AetherMap (Desktop: Windows / macOS / Linux, а также Docker amd64/arm64 для Umbrel OS)."
+          releaseDraft: false
+          prerelease: false
+          args: ${{ matrix.args }}

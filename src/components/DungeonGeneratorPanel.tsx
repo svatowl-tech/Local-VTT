@@ -26,7 +26,8 @@ import {
   CheckSquare,
   Square,
   RefreshCw,
-  Skull
+  Skull,
+  Swords
 } from 'lucide-react';
 import { MapItem } from '../types';
 import { DraggableResizablePanel } from './DraggableResizablePanel';
@@ -40,7 +41,9 @@ import { StationaryShopView } from './generators/StationaryShopView';
 import { EquipmentCardView } from './generators/EquipmentCardView';
 import { MagicItemCardView } from './generators/MagicItemCardView';
 import { MonsterCardView } from './generators/MonsterCardView';
+import { BattlemapGeneratorTab } from './generators/BattlemapGeneratorTab';
 import { monsterGeneratorService } from '../services/monsterGeneratorService';
+import { saveGeneratedMapToDisk } from '../services/apiClient';
 import { playUniversalSfx } from '../utils/sfxAudio';
 
 interface HouseFloorInfo {
@@ -65,10 +68,11 @@ interface Props {
 }
 
 export const DungeonGeneratorPanel: React.FC<Props> = ({ onClose, onImportDungeon, onImportMultipleMaps }) => {
-  type GeneratorTab = 'dungeon' | 'city' | 'village' | 'house' | 'tavern' | 'monster' | 'npc' | 'loot' | 'treasure' | 'merchant' | 'shop' | 'equipment' | 'magic_items';
+  type GeneratorTab = 'dungeon' | 'battlemap' | 'city' | 'village' | 'house' | 'tavern' | 'monster' | 'npc' | 'loot' | 'treasure' | 'merchant' | 'shop' | 'equipment' | 'magic_items';
   
   const GENERATOR_TABS: { id: GeneratorTab; label: string; icon: React.ReactNode }[] = [
     { id: 'dungeon', label: 'Подземелье', icon: <Castle className="w-3.5 h-3.5 shrink-0" /> },
+    { id: 'battlemap', label: 'Боевая карта', icon: <Swords className="w-3.5 h-3.5 shrink-0 text-emerald-400" /> },
     { id: 'tavern', label: 'Таверна', icon: <Home className="w-3.5 h-3.5 shrink-0" /> },
     { id: 'city', label: 'Город', icon: <Building2 className="w-3.5 h-3.5 shrink-0" /> },
     { id: 'village', label: 'Деревня', icon: <MapPin className="w-3.5 h-3.5 shrink-0" /> },
@@ -134,19 +138,28 @@ export const DungeonGeneratorPanel: React.FC<Props> = ({ onClose, onImportDungeo
 
   // Listen to export messages from Watabou generator iframes
   useEffect(() => {
-    const handleMessage = (event: MessageEvent) => {
+    const handleMessage = async (event: MessageEvent) => {
       if (event.data && event.data.type === 'TAVERN_MAP_EXPORT') {
         const { dataUrl, filename, width, height } = event.data;
         if (!dataUrl) return;
 
         const mapWidth = width || 1400;
         const mapHeight = height || 1400;
+        const displayName = filename ? `Таверна: ${filename}` : `Таверна (${mapWidth}x${mapHeight})`;
+        const saved = await saveGeneratedMapToDisk(dataUrl, filename || `tavern_${Date.now()}`, 'Taverns', {
+          width: mapWidth,
+          height: mapHeight,
+          gridSize: 70,
+          displayName,
+        });
+        const resolvedUrl = saved?.url || dataUrl;
 
         const newMap: MapItem = {
-          id: `tavern_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
-          name: filename ? `Таверна: ${filename}` : `Таверна (${mapWidth}x${mapHeight})`,
+          id: saved?.id || `tavern_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
+          name: displayName,
           type: 'image',
-          url: dataUrl,
+          url: resolvedUrl,
+          thumbnailUrl: resolvedUrl,
           width: mapWidth,
           height: mapHeight,
           aspectRatio: mapWidth / mapHeight,
@@ -155,12 +168,12 @@ export const DungeonGeneratorPanel: React.FC<Props> = ({ onClose, onImportDungeo
           rotation: 0,
           zIndex: 1,
           opacity: 1,
-          hash: `tavern_${Date.now()}`,
-          fileSize: 0,
-          format: 'image/png',
+          hash: saved?.hash || `tavern_${Date.now()}`,
+          fileSize: saved?.fileSize || 0,
+          format: saved?.format || 'image/png',
           gridSize: 70,
           gridOffset: { x: 0, y: 0 },
-          category: 'Таверны',
+          category: 'Taverns',
           layer: 'background',
           locked: false,
           hiddenFromPlayers: false,
@@ -168,7 +181,7 @@ export const DungeonGeneratorPanel: React.FC<Props> = ({ onClose, onImportDungeo
 
         onImportDungeon(newMap);
         setIsImportingTavern(false);
-        setTavernNotification('План таверны успешно импортирован на игровой стол!');
+        setTavernNotification('План таверны сохранён в maps/Taverns и открыт на столе!');
         setTimeout(() => setTavernNotification(null), 4000);
       } else if (event.data && event.data.type === 'CITY_MAP_EXPORT') {
         const { dataUrl, filename, width, height, format } = event.data;
@@ -176,12 +189,21 @@ export const DungeonGeneratorPanel: React.FC<Props> = ({ onClose, onImportDungeo
 
         const mapWidth = width || 2048;
         const mapHeight = height || 2048;
+        const displayName = filename ? `Город: ${filename}` : `Город (${mapWidth}x${mapHeight})`;
+        const saved = await saveGeneratedMapToDisk(dataUrl, filename || `city_${Date.now()}`, 'Cities', {
+          width: mapWidth,
+          height: mapHeight,
+          gridSize: 70,
+          displayName,
+        });
+        const resolvedUrl = saved?.url || dataUrl;
 
         const newMap: MapItem = {
-          id: `city_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
-          name: filename ? `Город: ${filename}` : `Город (${mapWidth}x${mapHeight})`,
+          id: saved?.id || `city_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
+          name: displayName,
           type: 'image',
-          url: dataUrl,
+          url: resolvedUrl,
+          thumbnailUrl: resolvedUrl,
           width: mapWidth,
           height: mapHeight,
           aspectRatio: mapWidth / mapHeight,
@@ -190,12 +212,12 @@ export const DungeonGeneratorPanel: React.FC<Props> = ({ onClose, onImportDungeo
           rotation: 0,
           zIndex: 1,
           opacity: 1,
-          hash: `city_${Date.now()}`,
-          fileSize: 0,
-          format: format === 'svg' ? 'image/svg+xml' : 'image/png',
+          hash: saved?.hash || `city_${Date.now()}`,
+          fileSize: saved?.fileSize || 0,
+          format: saved?.format || (format === 'svg' ? 'image/svg+xml' : 'image/png'),
           gridSize: 70,
           gridOffset: { x: 0, y: 0 },
-          category: 'Города',
+          category: 'Cities',
           layer: 'background',
           locked: false,
           hiddenFromPlayers: false,
@@ -203,7 +225,7 @@ export const DungeonGeneratorPanel: React.FC<Props> = ({ onClose, onImportDungeo
 
         onImportDungeon(newMap);
         setIsImportingCity(false);
-        setCityNotification('Карта города успешно импортирована на игровой стол!');
+        setCityNotification('Карта города сохранена в maps/Cities и открыта на столе!');
         setTimeout(() => setCityNotification(null), 4000);
       } else if (event.data && event.data.type === 'VILLAGE_MAP_EXPORT') {
         const { dataUrl, filename, width, height, format } = event.data;
@@ -211,12 +233,21 @@ export const DungeonGeneratorPanel: React.FC<Props> = ({ onClose, onImportDungeo
 
         const mapWidth = width || 2048;
         const mapHeight = height || 2048;
+        const displayName = filename ? `Деревня: ${filename}` : `Деревня (${mapWidth}x${mapHeight})`;
+        const saved = await saveGeneratedMapToDisk(dataUrl, filename || `village_${Date.now()}`, 'Villages', {
+          width: mapWidth,
+          height: mapHeight,
+          gridSize: 70,
+          displayName,
+        });
+        const resolvedUrl = saved?.url || dataUrl;
 
         const newMap: MapItem = {
-          id: `village_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
-          name: filename ? `Деревня: ${filename}` : `Деревня (${mapWidth}x${mapHeight})`,
+          id: saved?.id || `village_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
+          name: displayName,
           type: 'image',
-          url: dataUrl,
+          url: resolvedUrl,
+          thumbnailUrl: resolvedUrl,
           width: mapWidth,
           height: mapHeight,
           aspectRatio: mapWidth / mapHeight,
@@ -225,12 +256,12 @@ export const DungeonGeneratorPanel: React.FC<Props> = ({ onClose, onImportDungeo
           rotation: 0,
           zIndex: 1,
           opacity: 1,
-          hash: `village_${Date.now()}`,
-          fileSize: 0,
-          format: format === 'svg' ? 'image/svg+xml' : 'image/png',
+          hash: saved?.hash || `village_${Date.now()}`,
+          fileSize: saved?.fileSize || 0,
+          format: saved?.format || (format === 'svg' ? 'image/svg+xml' : 'image/png'),
           gridSize: 70,
           gridOffset: { x: 0, y: 0 },
-          category: 'Деревни',
+          category: 'Villages',
           layer: 'background',
           locked: false,
           hiddenFromPlayers: false,
@@ -238,7 +269,7 @@ export const DungeonGeneratorPanel: React.FC<Props> = ({ onClose, onImportDungeo
 
         onImportDungeon(newMap);
         setIsImportingVillage(false);
-        setVillageNotification('Карта деревни успешно импортирована на игровой стол!');
+        setVillageNotification('Карта деревни сохранена в maps/Villages и открыта на столе!');
         setTimeout(() => setVillageNotification(null), 4000);
       } else if (event.data && event.data.type === 'DWELLINGS_INFO_RESPONSE') {
         const info: HouseInfo = event.data.info;
@@ -263,7 +294,7 @@ export const DungeonGeneratorPanel: React.FC<Props> = ({ onClose, onImportDungeo
         const { total, houseName } = event.data;
         setIsImportingHouse(false);
         setBatchImportProgress(null);
-        setHouseNotification(`Все ${total} этажей дома "${houseName || 'Особняк'}" успешно импортированы на игровой стол!`);
+        setHouseNotification(`Все ${total} этажей дома "${houseName || 'Особняк'}" сохранены в maps/Houses и открыты на столе!`);
         setTimeout(() => setHouseNotification(null), 5000);
       } else if (event.data && event.data.type === 'DWELLINGS_EXPORT_ERROR') {
         setIsImportingHouse(false);
@@ -309,12 +340,25 @@ export const DungeonGeneratorPanel: React.FC<Props> = ({ onClose, onImportDungeo
         }
 
         const mapName = floorTitle || (filename ? `Дом: ${filename}` : `Дом: ${houseName || 'Особняк'} (${floorLabel || 'План'})`);
+        const saved = await saveGeneratedMapToDisk(
+          dataUrl,
+          filename || `${houseName || 'house'}_${floorLabel || floorIndex || 'plan'}`,
+          'Houses',
+          {
+            width: mapWidth,
+            height: mapHeight,
+            gridSize: 70,
+            displayName: mapName,
+          }
+        );
+        const resolvedUrl = saved?.url || dataUrl;
 
         const newMap: MapItem = {
-          id: `house_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
+          id: saved?.id || `house_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
           name: mapName,
           type: 'image',
-          url: dataUrl,
+          url: resolvedUrl,
+          thumbnailUrl: resolvedUrl,
           width: mapWidth,
           height: mapHeight,
           aspectRatio: mapWidth / mapHeight,
@@ -323,12 +367,12 @@ export const DungeonGeneratorPanel: React.FC<Props> = ({ onClose, onImportDungeo
           rotation: 0,
           zIndex: isBatch ? ((batchIndex || 0) + 1) : 1,
           opacity: 1,
-          hash: `house_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
-          fileSize: 0,
-          format: format === 'svg' ? 'image/svg+xml' : 'image/png',
+          hash: saved?.hash || `house_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+          fileSize: saved?.fileSize || 0,
+          format: saved?.format || (format === 'svg' ? 'image/svg+xml' : 'image/png'),
           gridSize: 70,
           gridOffset: { x: 0, y: 0 },
-          category: 'Дома и Постройки',
+          category: 'Houses',
           layer: 'background',
           locked: false,
           hiddenFromPlayers: false,
@@ -348,8 +392,8 @@ export const DungeonGeneratorPanel: React.FC<Props> = ({ onClose, onImportDungeo
         } else {
           setIsImportingHouse(false);
           const msg = isMultiSheet
-            ? `Сводный чертеж всех этажей дома "${houseName || 'Особняк'}" импортирован на стол!`
-            : `План этажа "${floorLabel || 'GF'}" успешно импортирован на игровой стол!`;
+            ? `Сводный чертеж всех этажей дома "${houseName || 'Особняк'}" сохранён в maps/Houses и открыт на столе!`
+            : `План этажа "${floorLabel || 'GF'}" сохранён в maps/Houses и открыт на столе!`;
           setHouseNotification(msg);
           setTimeout(() => setHouseNotification(null), 4000);
         }
@@ -743,14 +787,38 @@ export const DungeonGeneratorPanel: React.FC<Props> = ({ onClose, onImportDungeo
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [isGenerating, setIsGenerating] = useState(false);
   const mapDataRef = useRef<number[][] | null>(null);
+  const savedDungeonUrlRef = useRef<string | null>(null);
 
   const handleGenerate = async () => {
     setIsGenerating(true);
+    savedDungeonUrlRef.current = null;
     try {
       const map = generateDungeon(options);
       mapDataRef.current = map;
       const dataUrl = await drawDungeonToDataURL(map, 20); // smaller cell size for preview
       setPreviewUrl(dataUrl);
+
+      // Persist full-resolution generated dungeon directly to DATA_DIR/maps/Dungeons/
+      drawDungeonToDataURL(map, 70)
+        .then((fullUrl) =>
+          saveGeneratedMapToDisk(
+            fullUrl,
+            `dungeon_${options.width}x${options.height}_${Date.now()}`,
+            'Dungeons',
+            {
+              width: options.width * 70,
+              height: options.height * 70,
+              gridSize: 70,
+              displayName: `Подземелье (${options.width}x${options.height})`,
+            }
+          )
+        )
+        .then((saved) => {
+          if (saved?.url) {
+            savedDungeonUrlRef.current = saved.url;
+          }
+        })
+        .catch(() => {});
     } catch (err) {
       console.error(err);
     } finally {
@@ -764,15 +832,31 @@ export const DungeonGeneratorPanel: React.FC<Props> = ({ onClose, onImportDungeo
 
   const handleImport = async () => {
     if (!mapDataRef.current) return;
-    
-    // Draw full size
-    const fullSizeUrl = await drawDungeonToDataURL(mapDataRef.current, 70); // 70px cell for tabletop
-    
+
+    let resolvedUrl = savedDungeonUrlRef.current;
+    let savedMeta: any = null;
+    if (!resolvedUrl) {
+      const fullSizeUrl = await drawDungeonToDataURL(mapDataRef.current, 70);
+      savedMeta = await saveGeneratedMapToDisk(
+        fullSizeUrl,
+        `dungeon_${options.width}x${options.height}_${Date.now()}`,
+        'Dungeons',
+        {
+          width: options.width * 70,
+          height: options.height * 70,
+          gridSize: 70,
+          displayName: `Подземелье (${options.width}x${options.height})`,
+        }
+      );
+      resolvedUrl = savedMeta?.url || fullSizeUrl;
+    }
+
     const newMap: MapItem = {
-      id: `dungeon_${Date.now()}`,
+      id: savedMeta?.id || `dungeon_${Date.now()}`,
       name: `Случайное подземелье (${options.width}x${options.height})`,
       type: 'image',
-      url: fullSizeUrl,
+      url: resolvedUrl,
+      thumbnailUrl: resolvedUrl,
       width: options.width * 70,
       height: options.height * 70,
       aspectRatio: options.width / options.height,
@@ -781,17 +865,17 @@ export const DungeonGeneratorPanel: React.FC<Props> = ({ onClose, onImportDungeo
       rotation: 0,
       zIndex: 1,
       opacity: 1,
-      hash: `dungeon_${Date.now()}`,
-      fileSize: 0,
+      hash: savedMeta?.hash || `dungeon_${Date.now()}`,
+      fileSize: savedMeta?.fileSize || 0,
       format: 'image/png',
       gridSize: 70,
       gridOffset: { x: 0, y: 0 },
-      category: 'Генерации',
+      category: 'Dungeons',
       layer: 'background',
       locked: false,
       hiddenFromPlayers: false,
     };
-    
+
     onImportDungeon(newMap);
     onClose();
   };
@@ -801,7 +885,7 @@ export const DungeonGeneratorPanel: React.FC<Props> = ({ onClose, onImportDungeo
       id="procedural_generators"
       onClose={onClose}
       defaultPosition={{ x: window.innerWidth > 900 ? window.innerWidth - 640 : 20, y: 70 }}
-      defaultSize={{ width: activeTab === 'tavern' || activeTab === 'city' || activeTab === 'village' || activeTab === 'house' ? 680 : 560, height: 'auto' }}
+      defaultSize={{ width: activeTab === 'battlemap' ? 840 : activeTab === 'tavern' || activeTab === 'city' || activeTab === 'village' || activeTab === 'house' ? 680 : 560, height: 'auto' }}
       minWidth={320}
       maxWidth={1000}
       handleTitle="Процедурные генераторы"
@@ -2760,6 +2844,13 @@ export const DungeonGeneratorPanel: React.FC<Props> = ({ onClose, onImportDungeo
                 <span>Горячие клавиши: <strong className="text-zinc-400">Enter</strong> (новый дом), <strong className="text-zinc-400">E</strong> (план/фасад), <strong className="text-zinc-400">1-5</strong> (палитры), <strong className="text-zinc-400">Tab / T</strong> (параметры этажей), <strong className="text-zinc-400">PgUp/PgDn</strong> (этажи)</span>
               </div>
             </div>
+          )}
+
+          {activeTab === 'battlemap' && (
+            <BattlemapGeneratorTab
+              onImportMap={onImportDungeon}
+              onShowToast={setGeneratorToast}
+            />
           )}
 
           {activeTab === 'dungeon' && ( <>

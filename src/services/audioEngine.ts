@@ -3,11 +3,19 @@ import { DEFAULT_PLAYLISTS } from '../data/defaultPlaylists';
 import { autoTagResource } from '../utils/taggingEngine';
 import { soundSynthesizer } from './soundSynthesizer';
 import { checkIsTauri } from '../utils/apiUrlHelper';
+import {
+  RemoteAudioCommand,
+  RemoteAudioStateSnapshot,
+  wsSyncClient,
+} from './wsSyncClient';
 
 type AudioListener = () => void;
 
 class AudioEngine {
   private audioElement: HTMLAudioElement | null = null;
+  private isHostReceiver: boolean = false;
+  private remoteState: RemoteAudioStateSnapshot | null = null;
+  private lastBroadcastAt: number = 0;
   
   // State
   private currentPlaylistId: string | null = null;
@@ -65,6 +73,18 @@ class AudioEngine {
       this.audioElement.addEventListener('error', (e) => {
         console.warn('Audio playback error on source URL:', e);
       });
+
+      wsSyncClient.subscribeEvents((event) => {
+        if (event.type === 'INIT_STATE' && event.audioState) {
+          this.remoteState = event.audioState;
+          this.notifyListeners(true);
+        } else if (event.type === 'AUDIO_STATE' && event.audioState) {
+          this.remoteState = event.audioState;
+          this.notifyListeners(true);
+        } else if (event.type === 'AUDIO_COMMAND' && event.command) {
+          this.handleIncomingAudioCommand(event.command);
+        }
+      });
     }
   }
 
@@ -73,8 +93,148 @@ class AudioEngine {
     return () => this.listeners.delete(listener);
   }
 
-  private notifyListeners(): void {
+  private notifyListeners(skipBroadcast: boolean = false): void {
     this.listeners.forEach((l) => l());
+    if (!skipBroadcast && this.isHostReceiver) {
+      this.broadcastAudioState(false);
+    }
+  }
+
+  public setHostAudioReceiver(enabled: boolean): void {
+    const changed = this.isHostReceiver !== enabled;
+    this.isHostReceiver = enabled;
+    if (enabled && changed) {
+      this.broadcastAudioState(true);
+    }
+  }
+
+  public getRemoteState(): RemoteAudioStateSnapshot | null {
+    return this.remoteState;
+  }
+
+  private buildAudioSnapshot(): RemoteAudioStateSnapshot {
+    return {
+      activePlaylistId: this.currentPlaylistId,
+      activeTrackId: this.currentTrackId,
+      isPlaying: this.isPlaying,
+      isShuffle: this.isShuffle,
+      isLoop: this.isLoop,
+      volume: this.volume,
+      sfxVolume: this.sfxVolume,
+      currentTime: this.currentTime,
+      duration: this.duration,
+      playlists: this.playlists,
+      soundEffects: this.soundEffects,
+      updatedAt: Date.now(),
+    };
+  }
+
+  private broadcastAudioState(force: boolean = false): void {
+    if (!this.isHostReceiver) return;
+    const now = Date.now();
+    if (!force && now - this.lastBroadcastAt < 650) {
+      return;
+    }
+    this.lastBroadcastAt = now;
+    wsSyncClient.sendAudioState(this.buildAudioSnapshot());
+  }
+
+  public dispatchRemoteCommand(command: RemoteAudioCommand): boolean {
+    const sent = wsSyncClient.sendAudioCommand(command);
+    if (this.remoteState) {
+      const next = { ...this.remoteState, updatedAt: Date.now() };
+      if (command.action === 'setVolume' && typeof command.value === 'number') {
+        next.volume = Math.max(0, Math.min(1, command.value));
+      } else if (command.action === 'setSfxVolume' && typeof command.value === 'number') {
+        next.sfxVolume = Math.max(0, Math.min(1, command.value));
+      } else if (command.action === 'setShuffle' && typeof command.value === 'boolean') {
+        next.isShuffle = command.value;
+      } else if (command.action === 'setLoop' && typeof command.value === 'boolean') {
+        next.isLoop = command.value;
+      } else if (command.action === 'togglePlayPause') {
+        next.isPlaying = !next.isPlaying;
+      } else if (command.action === 'playPlaylist' && command.playlistId) {
+        next.activePlaylistId = command.playlistId;
+        if (command.trackId) next.activeTrackId = command.trackId;
+        next.isPlaying = true;
+      } else if (command.action === 'playTrack' && command.trackId) {
+        next.activeTrackId = command.trackId;
+        next.isPlaying = true;
+      }
+      this.remoteState = next;
+      this.notifyListeners(true);
+    }
+    return sent;
+  }
+
+  private handleIncomingAudioCommand(command: RemoteAudioCommand): void {
+    if (!this.isHostReceiver) return;
+    switch (command.action) {
+      case 'requestAudioState':
+        this.broadcastAudioState(true);
+        return;
+      case 'playPlaylist':
+        if (command.playlistId) {
+          this.playPlaylist(command.playlistId, command.trackId);
+          this.broadcastAudioState(true);
+        }
+        return;
+      case 'playTrack':
+        if (command.trackId) {
+          this.playTrack(command.trackId);
+          this.broadcastAudioState(true);
+        }
+        return;
+      case 'togglePlayPause':
+        this.togglePlayPause();
+        this.broadcastAudioState(true);
+        return;
+      case 'nextTrack':
+        this.nextTrack();
+        this.broadcastAudioState(true);
+        return;
+      case 'prevTrack':
+        this.prevTrack();
+        this.broadcastAudioState(true);
+        return;
+      case 'setShuffle':
+        if (typeof command.value === 'boolean') {
+          this.setShuffle(command.value);
+          this.broadcastAudioState(true);
+        }
+        return;
+      case 'setLoop':
+        if (typeof command.value === 'boolean') {
+          this.setLoop(command.value);
+          this.broadcastAudioState(true);
+        }
+        return;
+      case 'setVolume':
+        if (typeof command.value === 'number') {
+          this.setVolume(command.value);
+          this.broadcastAudioState(true);
+        }
+        return;
+      case 'setSfxVolume':
+        if (typeof command.value === 'number') {
+          this.setSfxVolume(command.value);
+          this.broadcastAudioState(true);
+        }
+        return;
+      case 'seek':
+        if (typeof command.value === 'number') {
+          this.seek(command.value);
+          this.broadcastAudioState(true);
+        }
+        return;
+      case 'playSfx':
+        if (command.sfx) {
+          this.playSoundEffect(command.sfx);
+        }
+        return;
+      default:
+        return;
+    }
   }
 
   // Getters
@@ -93,6 +253,7 @@ class AudioEngine {
       soundEffects: this.soundEffects,
       currentTrack: this.getCurrentTrack(),
       currentPlaylist: this.getCurrentPlaylist(),
+      remoteState: this.remoteState,
     };
   }
 

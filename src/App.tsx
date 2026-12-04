@@ -16,13 +16,22 @@ import { UnifiedAssetFolderModal } from './components/UnifiedAssetFolderModal';
 import { MapVaultModal } from './components/MapVaultModal';
 import { SaveTabToVaultModal } from './components/SaveTabToVaultModal';
 import { DevConsoleModal } from './components/DevConsoleModal';
+import { UpdateNotificationToast } from './components/UpdateNotificationToast';
+import { MobileRemoteDeck } from './components/remote/MobileRemoteDeck';
 import { ViewMode, MapItem, TabletopSessionState, MapVaultItem } from './types';
-import { addMapToWorkspace, removeMapFromWorkspace } from './services/apiClient';
+import {
+  addMapToWorkspace,
+  removeMapFromWorkspace,
+  deleteServerAsset,
+  moveServerAssetCategory,
+} from './services/apiClient';
 import { diskAssetAutoSync, DiskSyncState } from './services/diskAssetAutoSync';
 import { tauriWindowManager } from './services/tauriWindowManager';
 import { resetCorruptedSessionState } from './services/defaultSession';
 import { mapLibraryCatalog } from './services/mapLibraryCatalog';
 import { mapVaultService } from './services/mapVaultService';
+import { audioEngine } from './services/audioEngine';
+import { wsSyncClient } from './services/wsSyncClient';
 
 export default function App() {
   const {
@@ -61,9 +70,22 @@ export default function App() {
   } = useTabletopSync();
   const [viewMode, setViewMode] = useState<ViewMode>('master');
   const [showEmergencyReset, setShowEmergencyReset] = useState<boolean>(false);
+  const [isNarrowViewport, setIsNarrowViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+  );
+  const [remoteModeOverride, setRemoteModeOverride] = useState<'auto' | 'remote' | 'desktop'>(() =>
+    tauriWindowManager.isRemoteWindow() ? 'remote' : 'auto'
+  );
 
   const sessionRef = useRef(session);
   sessionRef.current = session;
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onResize = () => setIsNarrowViewport(window.innerWidth < 768);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   // Show emergency reset button if loading takes more than 2.5 seconds
   useEffect(() => {
@@ -103,11 +125,15 @@ export default function App() {
   useEffect(() => {
     // Register update callbacks
     diskAssetAutoSync.registerCallbacks(
-      (newMaps, categories) => {
+      (newMaps, categories, isServerSync) => {
         const currentSession = sessionRef.current;
         if (!currentSession) return;
         // Save to the Map Library Catalog without flooding active canvas session
-        mapLibraryCatalog.mergeLibraryMaps(newMaps, categories);
+        if (isServerSync) {
+          mapLibraryCatalog.reconcileServerMaps(newMaps, categories);
+        } else {
+          mapLibraryCatalog.mergeLibraryMaps(newMaps, categories);
+        }
         
         // RECONCILE: Heal broken blob URLs or old paths for maps already on the active canvas AND all inactive tabs
         healMapUrls(newMaps);
@@ -147,6 +173,28 @@ export default function App() {
 
   // Robust route check for standalone player window popup across web and Tauri desktop
   const isStandalonePlayer = tauriWindowManager.isPlayerWindow();
+  const isMobileRemote =
+    !isStandalonePlayer &&
+    (remoteModeOverride === 'remote' || (remoteModeOverride === 'auto' && isNarrowViewport));
+
+  useEffect(() => {
+    if (isStandalonePlayer) {
+      wsSyncClient.setRole('player');
+      return;
+    }
+    if (isMobileRemote) {
+      wsSyncClient.setRole('remote');
+      audioEngine.setHostAudioReceiver(false);
+    } else {
+      wsSyncClient.setRole('master');
+      audioEngine.setHostAudioReceiver(viewMode === 'master');
+    }
+    return () => {
+      if (!isStandalonePlayer) {
+        audioEngine.setHostAudioReceiver(false);
+      }
+    };
+  }, [isStandalonePlayer, isMobileRemote, viewMode]);
 
   if (isStandalonePlayer) {
     return <PlayerView session={session} />;
@@ -178,6 +226,33 @@ export default function App() {
           </div>
         )}
       </div>
+    );
+  }
+
+  const handleImportMapItemFromRemote = (item: MapItem) => {
+    const nextItem: MapItem = {
+      ...item,
+      id: item.id || `remote-item-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      position: item.position || {
+        x: Math.round((session.camera.x || 0) + (session.camera.width || 1920) / 2 - (item.width || 140) / 2),
+        y: Math.round((session.camera.y || 0) + (session.camera.height || 1080) / 2 - (item.height || 140) / 2),
+      },
+    };
+    setMaps([...session.maps, nextItem], session.activeMapId);
+  };
+
+  if (isMobileRemote) {
+    return (
+      <>
+        <MobileRemoteDeck
+          session={session}
+          onTogglePlayerBlackout={togglePlayerBlackout}
+          onUpdatePlayerBlackout={setPlayerBlackout}
+          onImportMapItem={handleImportMapItemFromRemote}
+          onSwitchToDesktop={() => setRemoteModeOverride('desktop')}
+        />
+        <UpdateNotificationToast />
+      </>
     );
   }
 
@@ -216,16 +291,49 @@ export default function App() {
     }
   };
 
-  const handleRemoveMap = async (mapId: string) => {
+  const handleRemoveMap = async (mapId: string, deleteFromServer: boolean = false) => {
+    const targetMap =
+      session.maps.find((m) => m.id === mapId) ||
+      mapLibraryCatalog.getMaps().find((m) => m.id === mapId);
+
     await removeMapFromWorkspace(mapId);
     mapLibraryCatalog.removeMap(mapId);
     const filtered = session.maps.filter((m) => m.id !== mapId);
     setMaps(filtered, filtered[0]?.id || null);
+
+    if (
+      deleteFromServer &&
+      targetMap?.url &&
+      (targetMap.url.startsWith('/api/assets/file/') || targetMap.url.startsWith('/api/ai/generated/'))
+    ) {
+      await deleteServerAsset(targetMap.url, 'maps');
+      await diskAssetAutoSync.manualSync();
+    }
   };
 
-  const handleUpdateMapCategory = (mapId: string, category: string) => {
+  const handleUpdateMapCategory = async (mapId: string, category: string) => {
+    const targetMap =
+      session.maps.find((m) => m.id === mapId) ||
+      mapLibraryCatalog.getMaps().find((m) => m.id === mapId);
+
+    let nextUrl = targetMap?.url;
+    if (targetMap?.url?.startsWith('/api/assets/file/maps/')) {
+      const moved = await moveServerAssetCategory('maps', targetMap.url, category);
+      if (moved.success && moved.url) {
+        nextUrl = moved.url;
+      }
+    }
+
+    mapLibraryCatalog.updateMapCategory(mapId, category, nextUrl);
+
     const updatedMaps = session.maps.map((m) =>
-      m.id === mapId ? { ...m, category } : m
+      m.id === mapId
+        ? {
+            ...m,
+            category,
+            ...(nextUrl ? { url: nextUrl, thumbnailUrl: nextUrl } : {}),
+          }
+        : m
     );
     setMaps(updatedMaps, session.activeMapId);
   };
@@ -502,6 +610,9 @@ export default function App() {
         isOpen={isDevConsoleOpen}
         onClose={() => setIsDevConsoleOpen(false)}
       />
+
+      {/* Non-blocking GitHub Release & Auto-Update Toast (Master UI only) */}
+      {viewMode === 'master' && <UpdateNotificationToast />}
     </div>
   );
 }

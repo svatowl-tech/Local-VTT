@@ -40,14 +40,17 @@ export class PolzaEntityAdapterService {
       ...options,
     };
 
+    const baseUrl = polzaService.getStoredBaseUrl();
     const customApiKey = polzaService.getStoredApiKey();
+    const selectedModel = polzaService.getStoredTextModel();
 
-    const res = await fetch('/api/polza/generate-json', {
+    const res = await fetch('/api/ai/generate-json', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        model: 'deepseek/deepseek-r1-distill-llama-70b',
+        model: selectedModel,
         options: genOptions,
+        baseUrl: baseUrl || undefined,
         customApiKey: customApiKey || undefined,
         autoSaveToDatabase: true,
       }),
@@ -55,14 +58,14 @@ export class PolzaEntityAdapterService {
 
     const data = await res.json();
     if (!res.ok || !data.success || !data.jsonData) {
-      throw new Error(data.error || 'Ошибка генерации через Polza AI');
+      throw new Error(data.error || 'Ошибка генерации через AI-провайдер');
     }
 
     return await this.adaptAndSave(data.jsonData, entityType, genOptions);
   }
 
   /**
-   * Adapts and saves any Polza AI generated JSON to local application databases
+   * Adapts and saves any AI generated JSON to local application databases
    */
   public async adaptAndSave(
     jsonData: any,
@@ -70,7 +73,7 @@ export class PolzaEntityAdapterService {
     options?: Partial<PolzaDataGenOptions>
   ): Promise<AdaptedPolzaEntityResult> {
     if (!jsonData || typeof jsonData !== 'object') {
-      throw new Error('Невалидные данные JSON от Polza AI');
+      throw new Error('Невалидные данные JSON от AI-провайдера');
     }
 
     const worldId = options?.worldId || 'dnd5e_faerun';
@@ -297,7 +300,7 @@ export class PolzaEntityAdapterService {
       this.registerLoreInSearchService(loreItem);
     }
 
-    const summary = jsonData.summary || jsonData.description || jsonData.contentMarkdown?.slice(0, 150) || `${name} — сгенерировано через Polza AI`;
+    const summary = jsonData.summary || jsonData.description || jsonData.contentMarkdown?.slice(0, 150) || `${name} — сгенерировано через AI`;
 
     return {
       entityType: normalizedType as any,

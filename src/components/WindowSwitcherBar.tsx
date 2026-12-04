@@ -24,6 +24,7 @@ import { DiskSyncState, diskAssetAutoSync } from '../services/diskAssetAutoSync'
 import { UiDensityControl } from './UiDensityControl';
 import { uiDensityService } from '../services/uiDensityService';
 import { ScreenConnectPopover } from './ScreenConnectPopover';
+import { UpdateCenterPopover } from './UpdateCenterPopover';
 
 interface Props {
   viewMode: ViewMode;
@@ -303,6 +304,8 @@ export const WindowSwitcherBar: React.FC<Props> = ({
             <SlidersHorizontal className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
           </button>
         </div>
+
+        <UpdateCenterPopover />
 
         <ScreenConnectPopover onOpenPlayerWindow={onOpenPlayerWindow} />
 

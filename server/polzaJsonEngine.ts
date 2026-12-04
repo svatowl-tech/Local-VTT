@@ -12,141 +12,134 @@ import {
 import { systemDirectoryEngine } from './systemDirectoryEngine';
 import { loreDirectoryEngine } from './loreDirectoryEngine';
 import { campaignDirectoryEngine } from './campaignDirectoryEngine';
+import {
+  buildAuthHeaders,
+  isLikelyLocalEndpoint,
+  resolveApiKey,
+  resolveBaseUrl,
+} from './openAiEndpointConfig';
 
 export const POLZA_TEXT_MODELS: PolzaTextModelInfo[] = [
   {
-    id: 'deepseek/deepseek-r1-distill-llama-70b',
-    name: 'DeepSeek R1 Distill Llama 70B',
-    provider: 'DeepSeek / Meta',
-    description: 'Продвинутая reasoning-модель для генерации сложных D&D статблоков, глубокого лора, нелинейных квестов и баланса правил (по умолчанию).',
+    id: 'gpt-4o-mini',
+    name: 'GPT-4o Mini',
+    provider: 'OpenAI / Cloud',
+    description: 'Быстрая модель для генерации структурированных JSON-карточек, НИП и таблиц.',
     isDefault: true,
-    recommendedFor: 'Бестиарий, монстры, NPC, механики правил, сюжеты кампаний',
-    supportsReasoning: true,
+    recommendedFor: 'Универсальная генерация JSON',
   },
   {
-    id: 'google/gemma-3-27b-it',
-    name: 'Google Gemma 3 27B IT',
-    provider: 'Google',
-    description: 'Новейшая быстрая и креативная модель от Google для атмосферных описаний локаций, диалогов и предметов.',
-    recommendedFor: 'Описания карт и локаций, магические предметы, заклинания',
-  },
-  {
-    id: 'openai/gpt-oss-20b',
-    name: 'OpenAI GPT OSS 20B',
-    provider: 'OpenAI Open-Weights',
-    description: 'Компактная сбалансированная модель для мгновенной генерации таблиц, лута и коротких статов.',
-    recommendedFor: 'Таблицы бросков, быстрые НИП, генераторы снаряжения',
-  },
-  {
-    id: 'deepseek/deepseek-chat',
-    name: 'DeepSeek Chat (V3)',
-    provider: 'DeepSeek',
-    description: 'Высокоскоростная флагманская языковая модель с безупречным русским языком и знанием правил D&D 5e.',
-    recommendedFor: 'Универсальная генерация любых JSON и текстов',
-  },
-  {
-    id: 'openai/gpt-4o',
+    id: 'gpt-4o',
     name: 'GPT-4o',
-    provider: 'OpenAI',
-    description: 'Флагманская модель для сложнейших многоуровневых кампаний и сценариев.',
-    recommendedFor: 'Большие кампании, сложные лорные взаимосвязи',
+    provider: 'OpenAI / Cloud',
+    description: 'Флагманская модель для сложных кампаний, глубокого лора и баланса правил.',
+    recommendedFor: 'Кампании, бестиарий, лор',
+  },
+  {
+    id: 'llama3.1:8b',
+    name: 'Llama 3.1 8B (Ollama)',
+    provider: 'Ollama Local',
+    description: 'Локальная модель Ollama с хорошей поддержкой JSON и русского языка.',
+    recommendedFor: 'Локальный запуск на CPU/GPU без ключа',
+  },
+  {
+    id: 'qwen2.5:14b',
+    name: 'Qwen 2.5 14B (Ollama / llama.cpp)',
+    provider: 'Local OpenAI Compatible',
+    description: 'Сильная локальная модель для структурированного JSON и русского текста.',
+    recommendedFor: 'Локальная генерация статблоков и лора',
+  },
+  {
+    id: 'deepseek-r1:14b',
+    name: 'DeepSeek R1 14B (Ollama / llama.cpp)',
+    provider: 'Local Reasoning',
+    description: 'Локальная reasoning-модель (поддерживает <think> размышления).',
+    recommendedFor: 'Сложные квесты, механики и бестиарий',
+    supportsReasoning: true,
   },
 ];
 
 export class PolzaJsonEngine {
-  /**
-   * Resolve Polza.ai API Key
-   */
   public getApiKey(customKey?: string): string {
-    return (customKey || process.env.POLZA_AI_API_KEY || '').trim();
+    return resolveApiKey(customKey);
   }
 
   /**
-   * Universal Structured JSON Generation via Polza.ai Chat Completions
+   * Universal Structured JSON Generation via any OpenAI-compatible Chat Completions endpoint
+   * Supports OpenAI, OpenRouter, Groq, Ollama, llama.cpp, LM Studio, etc.
    */
   public async generateStructuredEntity(req: PolzaDataGenRequest): Promise<PolzaDataGenResponse> {
-    const apiKey = this.getApiKey(req.customApiKey);
-    const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
+    const baseUrl = resolveBaseUrl(req.baseUrl);
+    const apiKey = resolveApiKey(req.customApiKey);
+    const isLocal = isLikelyLocalEndpoint(baseUrl);
+    const entityType = req.options.entityType || 'monster';
 
-    if (!apiKey) {
-      if (geminiKey) {
-        console.log(`[PolzaJsonEngine] POLZA_AI_API_KEY is not set. Using Gemini API fallback for entity: ${req.options.entityType}`);
-        return await this.generateWithGeminiFallback(req, geminiKey);
-      }
+    if (!apiKey && !isLocal && baseUrl.includes('api.openai.com')) {
       return {
         success: false,
-        entityType: req.options.entityType || 'general',
+        entityType,
         jsonData: null,
-        error: 'API ключ Polza AI не настроен. Укажите POLZA_AI_API_KEY в .env или введите ключ в окне генерации.',
+        error: 'Укажите API ключ для облачного OpenAI-провайдера или задайте локальный URL (например, http://localhost:11434/v1 для Ollama или http://localhost:8080/v1 для llama.cpp).',
       };
     }
 
-    const model: PolzaTextModelId = req.model || 'deepseek/deepseek-r1-distill-llama-70b';
-    const entityType = req.options.entityType || 'monster';
+    const model: PolzaTextModelId = (req.model || 'gpt-4o-mini').trim();
     const { systemPrompt, userMessage, schemaHint } = this.buildPromptForEntity(req.options);
 
-    // Build payload according to official Polza.ai API ChatCompletions specification
-    const payload: Record<string, any> = {
-      model,
-      messages: [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: userMessage },
-      ],
-      temperature: typeof req.temperature === 'number' ? Math.min(2, Math.max(0, req.temperature)) : 0.7,
-      max_tokens: req.maxTokens || 4096,
+    const buildPayload = (includeResponseFormat: boolean): Record<string, any> => {
+      const p: Record<string, any> = {
+        model,
+        messages: [
+          { role: 'system', content: `${systemPrompt}\nCRITICAL: Output valid JSON only.` },
+          { role: 'user', content: userMessage },
+        ],
+        temperature: typeof req.temperature === 'number' ? Math.min(2, Math.max(0, req.temperature)) : 0.7,
+        max_tokens: req.maxTokens || 4096,
+      };
+      if (includeResponseFormat) {
+        p.response_format = { type: 'json_object' };
+      }
+      return p;
     };
 
-    // Only include response_format for models that natively support json_object mode in Polza.ai API
-    const supportsJsonObjectMode =
-      model === 'openai/gpt-4o' ||
-      model === 'openai/gpt-4o-mini' ||
-      model.startsWith('openai/gpt-4') ||
-      model === 'deepseek/deepseek-chat';
-
-    if (supportsJsonObjectMode) {
-      payload.response_format = { type: 'json_object' };
-    }
-
-    // Configure reasoning object according to Polza.ai ReasoningDto specification (effort: xhigh | high | medium | low | minimal | none)
-    const isReasoningModel =
-      model.includes('deepseek-r1') ||
-      model.includes('r1') ||
-      model.includes('o1') ||
-      model.includes('o3');
-
-    if (isReasoningModel) {
-      payload.reasoning = {
-        effort: 'high',
-      };
-    }
-
     try {
-      console.log(`[PolzaJsonEngine] Requesting Polza AI Chat completions (${model}) for entity: ${entityType}`);
+      const endpointUrl = `${baseUrl}/chat/completions`;
+      const headers = buildAuthHeaders(apiKey);
 
-      const response = await fetch('https://polza.ai/api/v1/chat/completions', {
+      let response = await fetch(endpointUrl, {
         method: 'POST',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(payload),
+        headers,
+        body: JSON.stringify(buildPayload(true)),
       });
 
-      const responseText = await response.text();
+      let responseText = await response.text();
+
+      // Some llama.cpp / OpenAI-compatible backends reject response_format: { type: 'json_object' } -> retry without it
+      if (!response.ok && (response.status === 400 || response.status === 422)) {
+        const lowerErr = responseText.toLowerCase();
+        if (
+          lowerErr.includes('response_format') ||
+          lowerErr.includes('json_object') ||
+          lowerErr.includes('unsupported')
+        ) {
+          response = await fetch(endpointUrl, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(buildPayload(false)),
+          });
+          responseText = await response.text();
+        }
+      }
+
       let resJson: any;
       try {
         resJson = JSON.parse(responseText);
-      } catch (pErr) {
-        console.error('[PolzaJsonEngine] Response parse error:', responseText);
-        if (geminiKey) {
-          console.warn('[PolzaJsonEngine] Polza AI response unparseable. Falling back to Gemini API...');
-          return await this.generateWithGeminiFallback(req, geminiKey);
-        }
+      } catch {
         return {
           success: false,
           entityType,
           jsonData: null,
-          error: `Ошибка чтения ответа от Polza AI (HTTP ${response.status}): ${responseText.slice(0, 250)}`,
+          error: `Ошибка чтения ответа от ${endpointUrl} (HTTP ${response.status}): ${responseText.slice(0, 250)}`,
         };
       }
 
@@ -165,32 +158,25 @@ export class PolzaJsonEngine {
           errorMsg = `HTTP ${response.status}: ${responseText.slice(0, 250)}`;
         }
 
-        if ((response.status === 401 || response.status === 403 || response.status === 404) && geminiKey) {
-          console.warn(`[PolzaJsonEngine] Polza AI key/endpoint issue (${response.status}). Falling back to Gemini API...`);
-          return await this.generateWithGeminiFallback(req, geminiKey);
-        }
-
         return {
           success: false,
           entityType,
           jsonData: null,
-          error: `Ошибка Polza AI (${response.status}): ${errorMsg}`,
+          error: `Ошибка AI-сервера (${response.status}): ${errorMsg}`,
         };
       }
 
       const choice = resJson?.choices?.[0];
-      const messageContent = choice?.message?.content || '';
-      let reasoningContent = choice?.message?.reasoning || choice?.reasoning_content || '';
+      const messageContent = choice?.message?.content || choice?.text || '';
+      let reasoningContent = choice?.message?.reasoning || choice?.message?.reasoning_content || choice?.reasoning_content || '';
 
-      // Extract <think>...</think> tags if present in content
-      let cleanContent = messageContent;
-      const thinkMatch = messageContent.match(/<think>([\s\S]*?)<\/think>/i);
+      let cleanContent = String(messageContent);
+      const thinkMatch = cleanContent.match(/<think>([\s\S]*?)<\/think>/i);
       if (thinkMatch) {
         reasoningContent = (reasoningContent ? reasoningContent + '\n' : '') + thinkMatch[1].trim();
         cleanContent = cleanContent.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
       }
 
-      // Parse JSON from clean content
       const parsedJson = this.extractAndCleanJson(cleanContent, schemaHint);
 
       if (!parsedJson) {
@@ -200,14 +186,12 @@ export class PolzaJsonEngine {
           jsonData: null,
           rawText: cleanContent,
           reasoning: reasoningContent,
-          error: 'Не удалось распарсить валидный JSON из ответа нейросети. Попробуйте уточнить промпт или повторить.',
+          error: 'Модель вернула ответ, но в нем не найден валидный JSON. Попробуйте другую модель или уточните запрос.',
         };
       }
 
-      // Generate paired visual image prompt for art generation
       const imagePrompt = this.generateImagePromptFromEntity(entityType, parsedJson, req.options);
 
-      // Auto-save to local database if requested
       let savedFilePath: string | undefined;
       if (req.autoSaveToDatabase !== false) {
         savedFilePath = this.autoSaveEntityToDisk(entityType, parsedJson, req.options);
@@ -224,74 +208,12 @@ export class PolzaJsonEngine {
         savedFilePath,
       };
     } catch (err: any) {
-      console.error('[PolzaJsonEngine] Network or processing error:', err);
-      if (geminiKey) {
-        console.warn('[PolzaJsonEngine] Network error with Polza AI. Falling back to Gemini API...');
-        return await this.generateWithGeminiFallback(req, geminiKey);
-      }
+      console.error('[OpenAiJsonEngine] Network or processing error:', err);
       return {
         success: false,
         entityType,
         jsonData: null,
-        error: err.message || 'Ошибка сети при обращении к Polza AI',
-      };
-    }
-  }
-
-  /**
-   * Fallback structured JSON generation using Gemini API when POLZA_AI_API_KEY is missing or invalid
-   */
-  private async generateWithGeminiFallback(req: PolzaDataGenRequest, geminiKey: string): Promise<PolzaDataGenResponse> {
-    const entityType = req.options.entityType || 'monster';
-    const { systemPrompt, userMessage, schemaHint } = this.buildPromptForEntity(req.options);
-
-    try {
-      const ai = new GoogleGenAI({ apiKey: geminiKey });
-      const response = await ai.models.generateContent({
-        model: 'gemini-2.5-flash',
-        contents: `${userMessage}\n\nStrict JSON Format Requirements:\n${schemaHint}`,
-        config: {
-          systemInstruction: `${systemPrompt}\nCRITICAL: Respond strictly with valid JSON. Do not wrap in markdown or backticks.`,
-          responseMimeType: 'application/json',
-          temperature: typeof req.temperature === 'number' ? Math.min(2, Math.max(0, req.temperature)) : 0.7,
-        },
-      });
-
-      const responseText = response.text || '';
-      const parsedJson = this.extractAndCleanJson(responseText, schemaHint);
-
-      if (!parsedJson) {
-        return {
-          success: false,
-          entityType,
-          jsonData: null,
-          error: 'Не удалось разобрать JSON, сгенерированный Gemini AI.',
-        };
-      }
-
-      const imagePrompt = this.generateImagePromptFromEntity(entityType, parsedJson, req.options);
-
-      let savedFilePath: string | undefined;
-      if (req.autoSaveToDatabase !== false) {
-        savedFilePath = this.autoSaveEntityToDisk(entityType, parsedJson, req.options);
-      }
-
-      return {
-        success: true,
-        entityType,
-        jsonData: parsedJson,
-        rawText: responseText,
-        reasoning: 'Сгенерировано через Gemini 2.5 Flash (Автоматический fallback)',
-        imagePrompt,
-        savedFilePath,
-      };
-    } catch (gErr: any) {
-      console.error('[PolzaJsonEngine] Gemini fallback error:', gErr);
-      return {
-        success: false,
-        entityType,
-        jsonData: null,
-        error: `Ошибка генерации (Polza & Gemini): ${gErr.message || String(gErr)}`,
+        error: err?.message || `Ошибка подключения к ${baseUrl}`,
       };
     }
   }

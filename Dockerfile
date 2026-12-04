@@ -13,9 +13,18 @@ RUN npm run build
 FROM node:22-alpine AS runner
 WORKDIR /app
 
+ARG APP_VERSION=1.0.0
+ARG APP_COMMIT=
+ARG APP_BUILD_TIME=
+ARG GITHUB_REPO=svatowl-tech/Local-VTT
+
 ENV NODE_ENV=production \
     PORT=3000 \
-    DATA_DIR=/app/data
+    DATA_DIR=/app/data \
+    APP_VERSION=${APP_VERSION} \
+    APP_COMMIT=${APP_COMMIT} \
+    APP_BUILD_TIME=${APP_BUILD_TIME} \
+    GITHUB_REPO=${GITHUB_REPO}
 
 COPY package.json ./
 RUN npm install --omit=dev --no-audit --no-fund && npm cache clean --force

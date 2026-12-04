@@ -8,6 +8,7 @@ const execAsync = promisify(exec);
 import compression from 'compression';
 import path from 'path';
 import multer from 'multer';
+import JSZip from 'jszip';
 import { parseUploadedMedia, getMediaBuffer } from './server/mediaEngine';
 import { calculateCameraViewport, setCameraAspectRatio } from './server/cameraEngine';
 import { addFogBrushPoint, resetFogOfWar } from './server/fogEngine';
@@ -60,6 +61,12 @@ import { generateMagicItem } from './server/magicItemsEngine';
 import { polzaEngine, POLZA_AVAILABLE_MODELS } from './server/polzaEngine';
 import { polzaJsonEngine, POLZA_TEXT_MODELS } from './server/polzaJsonEngine';
 import {
+  fetchOpenAiModels,
+  readStoredAiConfig,
+  resolveBaseUrl,
+  writeStoredAiConfig,
+} from './server/openAiEndpointConfig';
+import {
   getDataRootDir,
   resolveInsideDir,
   resolveFileInsideDir,
@@ -68,11 +75,32 @@ import {
 } from './server/dataDirConfig';
 import { getVaultState, saveVaultState } from './server/vaultEngine';
 import { initWsSyncServer, broadcastWsEvent, closeWsSyncServer } from './server/wsSyncServer';
+import {
+  applyAutoUpdate,
+  checkForUpdates,
+  getCurrentVersionInfo,
+  saveUpdaterConfig,
+  startUpdaterBackgroundMonitor,
+  stopUpdaterBackgroundMonitor,
+} from './server/updaterEngine';
 
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 150 * 1024 * 1024 }, // 150MB max file size for high-res video maps & audio
 });
+
+const zipUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 500 * 1024 * 1024 }, // 500MB max archive size for ready map library ZIP packs
+});
+
+const ALLOWED_MEDIA_EXTENSIONS = new Set([
+  '.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg',
+  '.mp4', '.webm', '.mov', '.m4v',
+  '.mp3', '.wav', '.ogg', '.m4a', '.flac',
+]);
+
+const VALID_ASSET_SECTIONS = new Set(['maps', 'props', 'music', 'sfx', 'effects', 'data']);
 
 async function startServer() {
   initSyncStateFromDisk();
@@ -246,11 +274,65 @@ async function startServer() {
     }
   });
   app.get('/api/health', (req, res) => {
+    const ver = getCurrentVersionInfo();
     res.json({
       status: 'ok',
-      engine: 'AetherMap Rust Engine Simulator',
+      engine: 'AetherMap Server Engine',
+      version: ver.version,
+      commit: ver.commit,
+      serverBuildId: ver.serverBuildId,
       timestamp: Date.now(),
     });
+  });
+
+  // --- AUTO-UPDATER ROUTES (GITHUB RELEASES, DOCKER/UMBREL WATCHTOWER, GIT REBUILD) ---
+  app.get('/api/updater/status', async (req, res) => {
+    try {
+      const force = req.query.force === 'true';
+      const result = await checkForUpdates(force);
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || 'Failed to check updates' });
+    }
+  });
+
+  app.post('/api/updater/check', async (req, res) => {
+    try {
+      const result = await checkForUpdates(true);
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || 'Failed to check updates' });
+    }
+  });
+
+  app.post('/api/updater/config', async (req, res) => {
+    try {
+      const { githubRepo, channel, dismissedKey } = req.body || {};
+      const config = saveUpdaterConfig({ githubRepo, channel, dismissedKey });
+      const checkResult = await checkForUpdates(true);
+      res.json({ success: true, config, status: checkResult });
+    } catch (err: any) {
+      res.status(400).json({ success: false, error: err?.message || 'Invalid updater configuration' });
+    }
+  });
+
+  app.post('/api/updater/dismiss', (req, res) => {
+    try {
+      const { updateKey } = req.body || {};
+      const config = saveUpdaterConfig({ dismissedKey: updateKey || null });
+      res.json({ success: true, config });
+    } catch (err: any) {
+      res.status(400).json({ success: false, error: err?.message || 'Failed to dismiss update' });
+    }
+  });
+
+  app.post('/api/updater/apply', async (req, res) => {
+    try {
+      const result = await applyAutoUpdate();
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || 'Failed to apply update' });
+    }
   });
 
   // Session State Endpoint
@@ -638,8 +720,7 @@ async function startServer() {
       }
 
       const rawSection = typeof req.body?.section === 'string' ? req.body.section : 'maps';
-      const allowedSections = new Set(['maps', 'props', 'music', 'sfx', 'effects', 'data']);
-      const section = (allowedSections.has(rawSection) ? rawSection : 'maps') as
+      const section = (VALID_ASSET_SECTIONS.has(rawSection) ? rawSection : 'maps') as
         | 'maps'
         | 'props'
         | 'music'
@@ -647,13 +728,24 @@ async function startServer() {
         | 'effects'
         | 'data';
       const category = typeof req.body?.category === 'string' ? req.body.category : 'Custom';
+      const relativePathInput = typeof req.body?.relativePath === 'string' ? req.body.relativePath : '';
 
-      const saved = assetDirectoryEngine.saveUploadedAsset(
-        section,
-        category,
-        req.file.originalname,
-        req.file.buffer
-      );
+      const saved = relativePathInput
+        ? assetDirectoryEngine.saveAssetWithSubpath(section, relativePathInput, req.file.buffer, {
+            defaultCategory: category,
+            deduplicate: true,
+          })
+        : assetDirectoryEngine.saveAssetWithSubpath(
+            section,
+            `${category && category !== 'Без категории' ? category : 'Custom'}/${req.file.originalname}`,
+            req.file.buffer,
+            {
+              defaultCategory: category,
+              deduplicate: true,
+            }
+          );
+
+      assetDirectoryEngine.scanDisk(true);
 
       broadcastWsEvent({
         type: 'ASSETS_UPDATED',
@@ -668,11 +760,259 @@ async function startServer() {
         category: saved.category,
         filename: saved.filename,
         relativePath: saved.relativePath,
+        skippedDuplicate: saved.skippedDuplicate,
         fileSize: req.file.size,
         mimeType: req.file.mimetype,
       });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err.message || 'Failed to upload asset' });
+    }
+  });
+
+  // Batch Multi-File / Folder Upload Endpoint for Umbrel Server Persistent Library
+  app.post('/api/assets/upload-batch', upload.array('files', 500), (req, res) => {
+    try {
+      const files = (req.files as Express.Multer.File[]) || [];
+      if (files.length === 0) {
+        res.status(400).json({ success: false, error: 'Не переданы файлы для загрузки' });
+        return;
+      }
+
+      const rawSection = typeof req.body?.section === 'string' ? req.body.section : 'maps';
+      const defaultSection = (VALID_ASSET_SECTIONS.has(rawSection) ? rawSection : 'maps') as
+        | 'maps'
+        | 'props'
+        | 'music'
+        | 'sfx'
+        | 'effects'
+        | 'data';
+      const defaultCategory = typeof req.body?.category === 'string' ? req.body.category : 'Custom';
+      const autoDetectSections = req.body?.autoDetectSections === 'true' || req.body?.autoDetectSections === true;
+
+      let relativePaths: string[] = [];
+      if (typeof req.body?.relativePaths === 'string') {
+        try {
+          const parsed = JSON.parse(req.body.relativePaths);
+          if (Array.isArray(parsed)) relativePaths = parsed.map((p) => String(p || ''));
+        } catch {}
+      } else if (Array.isArray(req.body?.relativePaths)) {
+        relativePaths = req.body.relativePaths.map((p: any) => String(p || ''));
+      }
+
+      const uploadedItems: any[] = [];
+      let skippedCount = 0;
+      let ignoredCount = 0;
+
+      for (let i = 0; i < files.length; i++) {
+        const f = files[i];
+        const rel = (relativePaths[i] || f.originalname || '').replace(/\\/g, '/');
+        const ext = path.extname(f.originalname || rel).toLowerCase();
+        const baseName = path.basename(f.originalname || rel);
+
+        if (baseName.startsWith('.') || !ALLOWED_MEDIA_EXTENSIONS.has(ext)) {
+          ignoredCount++;
+          continue;
+        }
+
+        let targetSection = defaultSection;
+        let subpath = rel || f.originalname;
+
+        if (autoDetectSections && rel.includes('/')) {
+          const parts = rel.split('/').filter(Boolean);
+          // Skip top wrapper directory if user uploaded e.g. "MyAssets/maps/Dungeons/map.png"
+          const knownSections = new Set(['maps', 'props', 'music', 'sfx', 'effects']);
+          const sectionIdx = parts.findIndex((p) => knownSections.has(p.toLowerCase()));
+          if (sectionIdx >= 0 && sectionIdx < parts.length - 1) {
+            targetSection = parts[sectionIdx].toLowerCase() as typeof defaultSection;
+            subpath = parts.slice(sectionIdx + 1).join('/');
+          } else if (parts.length > 1) {
+            // Strip top folder name when uploading a folder of maps so first subfolder becomes Category
+            subpath = parts.slice(1).join('/');
+          }
+        } else if (rel.includes('/')) {
+          const parts = rel.split('/').filter(Boolean);
+          // When uploading a folder directly into maps/library, treat parts[0] as wrapper unless parts.length === 2 and parts[0] isn't root
+          if (parts.length >= 3) {
+            subpath = parts.slice(1).join('/');
+          }
+        }
+
+        const saved = assetDirectoryEngine.saveAssetWithSubpath(targetSection, subpath, f.buffer, {
+          defaultCategory,
+          deduplicate: true,
+        });
+
+        if (saved.skippedDuplicate) {
+          skippedCount++;
+        } else {
+          uploadedItems.push({ ...saved, section: targetSection });
+        }
+      }
+
+      const scan = assetDirectoryEngine.scanDisk(true);
+
+      broadcastWsEvent({
+        type: 'ASSETS_UPDATED',
+        section: defaultSection,
+        category: defaultCategory,
+        timestamp: Date.now(),
+      });
+
+      res.json({
+        success: true,
+        uploadedCount: uploadedItems.length,
+        skippedCount,
+        ignoredCount,
+        items: uploadedItems,
+        stats: scan.stats,
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || 'Failed to upload asset batch' });
+    }
+  });
+
+  // ZIP Library Pack Upload Endpoint (extracts ready map/audio packs directly to DATA_DIR)
+  app.post('/api/assets/upload-zip', zipUpload.single('archive'), async (req, res) => {
+    try {
+      if (!req.file) {
+        res.status(400).json({ success: false, error: 'ZIP-архив не передан' });
+        return;
+      }
+
+      const rawSection = typeof req.body?.section === 'string' ? req.body.section : 'maps';
+      const defaultSection = (VALID_ASSET_SECTIONS.has(rawSection) ? rawSection : 'maps') as
+        | 'maps'
+        | 'props'
+        | 'music'
+        | 'sfx'
+        | 'effects'
+        | 'data';
+      const defaultCategory = typeof req.body?.category === 'string' ? req.body.category : 'Custom';
+
+      const zip = await JSZip.loadAsync(req.file.buffer);
+      const entries = Object.values(zip.files).filter((entry) => !entry.dir);
+
+      const MAX_ENTRIES = 2000;
+      const MAX_TOTAL_BYTES = 1024 * 1024 * 1024; // 1 GB safety guard against zip bombs
+      if (entries.length > MAX_ENTRIES) {
+        res.status(400).json({
+          success: false,
+          error: `Слишком много файлов в архиве (${entries.length}, максимум ${MAX_ENTRIES})`,
+        });
+        return;
+      }
+
+      let totalExtractedBytes = 0;
+      let uploadedCount = 0;
+      let skippedCount = 0;
+      let ignoredCount = 0;
+      const uploadedItems: any[] = [];
+
+      for (const entry of entries) {
+        const cleanName = entry.name.replace(/\\/g, '/');
+        if (
+          cleanName.includes('__MACOSX/') ||
+          path.basename(cleanName).startsWith('.') ||
+          path.basename(cleanName).toLowerCase() === 'thumbs.db'
+        ) {
+          ignoredCount++;
+          continue;
+        }
+
+        const ext = path.extname(cleanName).toLowerCase();
+        if (!ALLOWED_MEDIA_EXTENSIONS.has(ext)) {
+          ignoredCount++;
+          continue;
+        }
+
+        const buf = await entry.async('nodebuffer');
+        totalExtractedBytes += buf.length;
+        if (totalExtractedBytes > MAX_TOTAL_BYTES) {
+          res.status(400).json({
+            success: false,
+            error: 'Распакованный архив превышает безопасный лимит 1 ГБ',
+          });
+          return;
+        }
+
+        const parts = cleanName.split('/').filter((p) => p && p !== '.' && p !== '..');
+        let targetSection = defaultSection;
+        let subpath = cleanName;
+
+        const knownSections = new Set(['maps', 'props', 'music', 'sfx', 'effects']);
+        const secIdx = parts.findIndex((p) => knownSections.has(p.toLowerCase()));
+        if (secIdx >= 0 && secIdx < parts.length - 1) {
+          targetSection = parts[secIdx].toLowerCase() as typeof defaultSection;
+          subpath = parts.slice(secIdx + 1).join('/');
+        } else if (parts.length > 0) {
+          subpath = parts.join('/');
+        }
+
+        const saved = assetDirectoryEngine.saveAssetWithSubpath(targetSection, subpath, buf, {
+          defaultCategory,
+          deduplicate: true,
+        });
+
+        if (saved.skippedDuplicate) {
+          skippedCount++;
+        } else {
+          uploadedCount++;
+          uploadedItems.push({ ...saved, section: targetSection });
+        }
+      }
+
+      const scan = assetDirectoryEngine.scanDisk(true);
+
+      broadcastWsEvent({
+        type: 'ASSETS_UPDATED',
+        section: defaultSection,
+        category: defaultCategory,
+        timestamp: Date.now(),
+      });
+
+      res.json({
+        success: true,
+        uploadedCount,
+        skippedCount,
+        ignoredCount,
+        items: uploadedItems,
+        stats: scan.stats,
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || 'Ошибка распаковки ZIP-архива' });
+    }
+  });
+
+  // Save procedurally or AI generated map directly into DATA_DIR/maps/<category>/
+  app.post('/api/assets/save-generated-map', (req, res) => {
+    try {
+      const { dataUrl, name, category } = req.body || {};
+      if (!dataUrl || typeof dataUrl !== 'string') {
+        res.status(400).json({ success: false, error: 'Не переданы данные карты (dataUrl)' });
+        return;
+      }
+
+      const saved = assetDirectoryEngine.saveGeneratedMapFromDataUrl(
+        dataUrl,
+        typeof name === 'string' ? name : 'generated_map',
+        typeof category === 'string' ? category : 'Generated'
+      );
+
+      assetDirectoryEngine.scanDisk(true);
+
+      broadcastWsEvent({
+        type: 'ASSETS_UPDATED',
+        section: 'maps',
+        category: saved.category,
+        timestamp: Date.now(),
+      });
+
+      res.json({
+        success: true,
+        ...saved,
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || 'Не удалось сохранить карту в хранилище' });
     }
   });
 
@@ -799,6 +1139,94 @@ async function startServer() {
       success: true,
       ...scan,
     });
+  });
+
+  // Umbrel OS Storage Info (root path, mount status, disk usage by section)
+  app.get('/api/assets/storage-info', (_req, res) => {
+    try {
+      const info = assetDirectoryEngine.getStorageInfo();
+      res.json({ success: true, ...info });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || 'Failed to read storage info' });
+    }
+  });
+
+  // Create persistent category folder on server disk
+  app.post('/api/assets/categories', (req, res) => {
+    try {
+      const rawSection = typeof req.body?.section === 'string' ? req.body.section : 'maps';
+      const section = (VALID_ASSET_SECTIONS.has(rawSection) ? rawSection : 'maps') as
+        | 'maps'
+        | 'props'
+        | 'music'
+        | 'sfx'
+        | 'effects'
+        | 'data';
+      const category = typeof req.body?.category === 'string' ? req.body.category : '';
+      const created = assetDirectoryEngine.createCategoryFolder(section, category);
+      const scan = assetDirectoryEngine.scanDisk(true);
+
+      broadcastWsEvent({
+        type: 'ASSETS_UPDATED',
+        section,
+        category: created.category,
+        timestamp: Date.now(),
+      });
+
+      res.json({ success: true, ...created, mapCategories: scan.mapCategories });
+    } catch (err: any) {
+      res.status(400).json({ success: false, error: err.message || 'Не удалось создать папку категории' });
+    }
+  });
+
+  // Move disk asset between category folders
+  app.post('/api/assets/move', (req, res) => {
+    try {
+      const rawSection = typeof req.body?.section === 'string' ? req.body.section : 'maps';
+      const allowedMoveSections = new Set(['maps', 'props', 'music', 'sfx', 'effects']);
+      const section = (allowedMoveSections.has(rawSection) ? rawSection : 'maps') as
+        | 'maps'
+        | 'props'
+        | 'music'
+        | 'sfx'
+        | 'effects';
+      const relativePathOrUrl = typeof req.body?.url === 'string' ? req.body.url : String(req.body?.relativePath || '');
+      const targetCategory = typeof req.body?.targetCategory === 'string' ? req.body.targetCategory : 'Custom';
+
+      const moved = assetDirectoryEngine.moveAssetCategory(section, relativePathOrUrl, targetCategory);
+      assetDirectoryEngine.scanDisk(true);
+
+      broadcastWsEvent({
+        type: 'ASSETS_UPDATED',
+        section,
+        category: moved.category,
+        timestamp: Date.now(),
+      });
+
+      res.json({ success: true, ...moved });
+    } catch (err: any) {
+      res.status(400).json({ success: false, error: err.message || 'Не удалось переместить файл' });
+    }
+  });
+
+  // Delete persisted asset file from Umbrel server disk
+  app.post('/api/assets/delete', (req, res) => {
+    try {
+      const target = typeof req.body?.url === 'string' ? req.body.url : String(req.body?.relativePath || '');
+      const sectionHint = typeof req.body?.section === 'string' ? req.body.section : undefined;
+      const result = assetDirectoryEngine.deleteAssetByUrlOrPath(target, sectionHint);
+      if (result.deleted) {
+        assetDirectoryEngine.scanDisk(true);
+        broadcastWsEvent({
+          type: 'ASSETS_UPDATED',
+          section: result.section || 'maps',
+          timestamp: Date.now(),
+        });
+      }
+      res.json({ success: true, ...result });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || 'Не удалось удалить файл с диска' });
+    }
   });
 
   // Serve media files directly from disk folders with Range streaming
@@ -1110,18 +1538,181 @@ async function startServer() {
     }
   });
 
-  // --- POLZA.AI IMAGE GENERATION & ART ENGINE ROUTES ---
-  app.get('/api/polza/text-models', (req, res) => {
+  // --- UNIVERSAL OPENAI-COMPATIBLE AI ENDPOINT ROUTES ---
+  app.get('/api/ai/config', (_req, res) => {
     try {
-      const hasEnvKey = Boolean(process.env.POLZA_AI_API_KEY && process.env.POLZA_AI_API_KEY.trim().length > 0);
+      const stored = readStoredAiConfig();
+      const baseUrl = resolveBaseUrl();
+      const hasEnvKey = Boolean(
+        (process.env.OPENAI_API_KEY && process.env.OPENAI_API_KEY.trim()) ||
+          (process.env.AI_API_KEY && process.env.AI_API_KEY.trim()) ||
+          (process.env.POLZA_AI_API_KEY && process.env.POLZA_AI_API_KEY.trim())
+      );
+      const hasSavedKey = Boolean(stored.apiKey && stored.apiKey.trim());
       res.json({
         success: true,
-        models: POLZA_TEXT_MODELS,
-        defaultModel: 'deepseek/deepseek-r1-distill-llama-70b',
+        baseUrl,
+        textModel: stored.textModel || 'gpt-4o-mini',
+        imageModel: stored.imageModel || 'gpt-image-1',
+        hasEnvKey,
+        hasSavedKey,
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || 'Failed to read AI config' });
+    }
+  });
+
+  app.post('/api/ai/config', (req, res) => {
+    try {
+      const { baseUrl, apiKey, textModel, imageModel } = req.body || {};
+      const updated = writeStoredAiConfig({
+        baseUrl: typeof baseUrl === 'string' ? baseUrl : undefined,
+        apiKey: typeof apiKey === 'string' ? apiKey : undefined,
+        textModel: typeof textModel === 'string' ? textModel : undefined,
+        imageModel: typeof imageModel === 'string' ? imageModel : undefined,
+      });
+      res.json({
+        success: true,
+        baseUrl: resolveBaseUrl(updated.baseUrl),
+        textModel: updated.textModel || 'gpt-4o-mini',
+        imageModel: updated.imageModel || 'gpt-image-1',
+        hasSavedKey: Boolean(updated.apiKey && updated.apiKey.trim()),
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || 'Failed to save AI config' });
+    }
+  });
+
+  app.post('/api/ai/models', async (req, res) => {
+    try {
+      const { baseUrl, apiKey } = req.body || {};
+      const result = await fetchOpenAiModels(baseUrl, apiKey);
+      res.json({
+        ...result,
+        fallbackTextModels: POLZA_TEXT_MODELS,
+        fallbackImageModels: POLZA_AVAILABLE_MODELS,
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || 'Failed to query endpoint models' });
+    }
+  });
+
+  app.post('/api/ai/generate-json', async (req, res) => {
+    try {
+      const result = await polzaJsonEngine.generateStructuredEntity(req.body);
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || 'JSON generation failed' });
+    }
+  });
+
+  app.post('/api/ai/generate-image', async (req, res) => {
+    try {
+      const result = await polzaEngine.generateImage(req.body);
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || 'Image generation failed' });
+    }
+  });
+
+  app.post('/api/ai/prompt', (req, res) => {
+    try {
+      const { entity, stylePreset, customInstructions } = req.body;
+      if (!entity || typeof entity !== 'object') {
+        res.status(400).json({ success: false, error: 'Entity context is required' });
+        return;
+      }
+      const prompt = polzaEngine.buildPrompt(entity, stylePreset || 'dnd_cinematic', customInstructions);
+      const optimalSize = polzaEngine.getOptimalSizeForEntity(entity.type);
+      res.json({
+        success: true,
+        prompt,
+        optimalSize,
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || 'Failed to build prompt' });
+    }
+  });
+
+  app.post('/api/ai/save-image', async (req, res) => {
+    try {
+      const { imageUrl, b64, name, saveToMaps, category } = req.body;
+
+      if (saveToMaps && b64) {
+        const dataUrl = b64.startsWith('data:') ? b64 : `data:image/png;base64,${b64}`;
+        const savedMap = assetDirectoryEngine.saveGeneratedMapFromDataUrl(
+          dataUrl,
+          name || 'ai_map',
+          typeof category === 'string' && category.trim() ? category.trim() : 'Generated'
+        );
+        assetDirectoryEngine.scanDisk(true);
+        broadcastWsEvent({
+          type: 'ASSETS_UPDATED',
+          section: 'maps',
+          category: savedMap.category,
+          timestamp: Date.now(),
+        });
+        res.json({ success: true, localAssetUrl: savedMap.url, ...savedMap });
+        return;
+      }
+
+      let result = null;
+      if (imageUrl) {
+        result = await polzaEngine.saveRemoteImageToDisk(imageUrl, name || 'art');
+      } else if (b64) {
+        result = await polzaEngine.saveBase64ImageToDisk(b64, name || 'art');
+      }
+
+      if (result && saveToMaps && result.filePath && fs.existsSync(result.filePath)) {
+        const buf = fs.readFileSync(result.filePath);
+        const savedMap = assetDirectoryEngine.saveAssetWithSubpath(
+          'maps',
+          `${category || 'Generated'}/${path.basename(result.filePath)}`,
+          buf,
+          { defaultCategory: category || 'Generated', deduplicate: true }
+        );
+        assetDirectoryEngine.scanDisk(true);
+        broadcastWsEvent({
+          type: 'ASSETS_UPDATED',
+          section: 'maps',
+          category: savedMap.category,
+          timestamp: Date.now(),
+        });
+        res.json({ success: true, localAssetUrl: savedMap.url, ...savedMap });
+        return;
+      }
+
+      if (result) {
+        res.json({ success: true, ...result });
+      } else {
+        res.status(400).json({ success: false, error: 'Failed to save image to disk' });
+      }
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || 'Failed to save image' });
+    }
+  });
+
+  // Backwards-compatible aliases routed to universal OpenAI-compatible engine
+  app.get('/api/polza/text-models', async (_req, res) => {
+    try {
+      const stored = readStoredAiConfig();
+      const baseUrl = resolveBaseUrl();
+      const hasEnvKey = Boolean(
+        (process.env.OPENAI_API_KEY && process.env.OPENAI_API_KEY.trim()) ||
+          (process.env.AI_API_KEY && process.env.AI_API_KEY.trim()) ||
+          (process.env.POLZA_AI_API_KEY && process.env.POLZA_AI_API_KEY.trim()) ||
+          (stored.apiKey && stored.apiKey.trim())
+      );
+      const discovered = await fetchOpenAiModels();
+      res.json({
+        success: true,
+        baseUrl,
+        models: discovered.models.length > 0 ? discovered.models : POLZA_TEXT_MODELS,
+        defaultModel: stored.textModel || (discovered.models[0]?.id || 'gpt-4o-mini'),
         hasEnvKey,
       });
     } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message || 'Failed to fetch Polza text models' });
+      res.status(500).json({ success: false, error: err.message || 'Failed to fetch text models' });
     }
   });
 
@@ -1130,21 +1721,30 @@ async function startServer() {
       const result = await polzaJsonEngine.generateStructuredEntity(req.body);
       res.json(result);
     } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message || 'Polza JSON generation failed' });
+      res.status(500).json({ success: false, error: err.message || 'JSON generation failed' });
     }
   });
 
-  app.get('/api/polza/models', (req, res) => {
+  app.get('/api/polza/models', async (_req, res) => {
     try {
-      const hasEnvKey = Boolean(process.env.POLZA_AI_API_KEY && process.env.POLZA_AI_API_KEY.trim().length > 0);
+      const stored = readStoredAiConfig();
+      const baseUrl = resolveBaseUrl();
+      const hasEnvKey = Boolean(
+        (process.env.OPENAI_API_KEY && process.env.OPENAI_API_KEY.trim()) ||
+          (process.env.AI_API_KEY && process.env.AI_API_KEY.trim()) ||
+          (process.env.POLZA_AI_API_KEY && process.env.POLZA_AI_API_KEY.trim()) ||
+          (stored.apiKey && stored.apiKey.trim())
+      );
+      const discovered = await fetchOpenAiModels();
       res.json({
         success: true,
-        models: POLZA_AVAILABLE_MODELS,
-        defaultModel: 'tongyi-mai/z-image',
+        baseUrl,
+        models: discovered.models.length > 0 ? discovered.models : POLZA_AVAILABLE_MODELS,
+        defaultModel: stored.imageModel || (discovered.models[0]?.id || 'gpt-image-1'),
         hasEnvKey,
       });
     } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message || 'Failed to fetch Polza models' });
+      res.status(500).json({ success: false, error: err.message || 'Failed to fetch models' });
     }
   });
 
@@ -1172,7 +1772,7 @@ async function startServer() {
       const result = await polzaEngine.generateImage(req.body);
       res.json(result);
     } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message || 'Polza generation failed' });
+      res.status(500).json({ success: false, error: err.message || 'Image generation failed' });
     }
   });
 
@@ -1562,11 +2162,14 @@ async function startServer() {
     });
   }
 
+  const versionInfo = getCurrentVersionInfo();
   const httpServer = http.createServer(app);
-  initWsSyncServer(httpServer);
+  initWsSyncServer(httpServer, versionInfo.serverBuildId);
+  startUpdaterBackgroundMonitor();
 
   const shutdown = (signal: string) => {
     console.log(`\n[AetherMap] Received ${signal}, flushing state to disk...`);
+    stopUpdaterBackgroundMonitor();
     flushPersistenceToDisk();
     closeWsSyncServer();
     httpServer.close(() => {
@@ -1579,7 +2182,7 @@ async function startServer() {
   process.on('SIGTERM', () => shutdown('SIGTERM'));
 
   httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`⚡ AetherMap Server & WebSocket Sync running on http://0.0.0.0:${PORT} (data: ${getDataRootDir()})`);
+    console.log(`⚡ AetherMap Server & WebSocket Sync v${versionInfo.version} running on http://0.0.0.0:${PORT} (data: ${getDataRootDir()})`);
   });
 }
 

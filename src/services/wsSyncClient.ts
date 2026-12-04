@@ -1,11 +1,19 @@
-import { CameraFrame, LaserPointer, PlayerBlackoutState, TabletopSessionState } from '../types';
+import {
+  AudioPlaylist,
+  CameraFrame,
+  LaserPointer,
+  PlayerBlackoutState,
+  SoundEffect,
+  TabletopSessionState,
+} from '../types';
 
 export type WsConnectionStatus = 'connected' | 'connecting' | 'disconnected';
-export type WsClientRole = 'master' | 'player';
+export type WsClientRole = 'master' | 'player' | 'remote';
 
 export interface WsPresenceState {
   masterCount: number;
   playerCount: number;
+  remoteCount: number;
   totalClients: number;
 }
 
@@ -13,6 +21,41 @@ export interface WsStatusSnapshot {
   status: WsConnectionStatus;
   presence: WsPresenceState;
   lastMessageAt: number;
+}
+
+export interface RemoteAudioCommand {
+  action:
+    | 'playPlaylist'
+    | 'playTrack'
+    | 'togglePlayPause'
+    | 'nextTrack'
+    | 'prevTrack'
+    | 'setShuffle'
+    | 'setLoop'
+    | 'setVolume'
+    | 'setSfxVolume'
+    | 'seek'
+    | 'playSfx'
+    | 'requestAudioState';
+  playlistId?: string;
+  trackId?: string;
+  value?: number | boolean;
+  sfx?: SoundEffect | string;
+}
+
+export interface RemoteAudioStateSnapshot {
+  activePlaylistId: string | null;
+  activeTrackId: string | null;
+  isPlaying: boolean;
+  isShuffle: boolean;
+  isLoop: boolean;
+  volume: number;
+  sfxVolume: number;
+  currentTime: number;
+  duration: number;
+  playlists: AudioPlaylist[];
+  soundEffects: SoundEffect[];
+  updatedAt: number;
 }
 
 export interface WsIncomingEvent {
@@ -24,9 +67,16 @@ export interface WsIncomingEvent {
   playerBlackout?: PlayerBlackoutState;
   initiative?: any;
   payload?: any;
+  audioState?: RemoteAudioStateSnapshot | null;
+  command?: RemoteAudioCommand;
   presence?: WsPresenceState;
   section?: string;
   category?: string;
+  serverBuildId?: string;
+  update?: any;
+  isUpdating?: boolean;
+  updateStage?: string;
+  lastError?: string | null;
   updatedAt?: number;
   timestamp?: number;
 }
@@ -38,8 +88,9 @@ class WsSyncClient {
   private ws: WebSocket | null = null;
   private role: WsClientRole = 'master';
   private status: WsConnectionStatus = 'disconnected';
-  private presence: WsPresenceState = { masterCount: 0, playerCount: 0, totalClients: 0 };
+  private presence: WsPresenceState = { masterCount: 0, playerCount: 0, remoteCount: 0, totalClients: 0 };
   private lastMessageAt: number = 0;
+  private knownServerBuildId: string | null = null;
 
   private eventListeners: Set<EventListener> = new Set();
   private statusListeners: Set<StatusListener> = new Set();
@@ -138,6 +189,17 @@ class WsSyncClient {
         if (parsed.presence) {
           this.presence = parsed.presence;
           this.notifyStatus();
+        }
+
+        if (parsed.type === 'INIT_STATE' && typeof parsed.serverBuildId === 'string' && parsed.serverBuildId) {
+          if (this.knownServerBuildId && this.knownServerBuildId !== parsed.serverBuildId) {
+            this.knownServerBuildId = parsed.serverBuildId;
+            if (typeof window !== 'undefined') {
+              setTimeout(() => window.location.reload(), 250);
+            }
+            return;
+          }
+          this.knownServerBuildId = parsed.serverBuildId;
         }
 
         if (parsed.type === 'PONG') {
@@ -295,6 +357,14 @@ class WsSyncClient {
 
   public sendInitiativeUpdate(payload: any): void {
     this.send({ type: 'INITIATIVE_UPDATE', payload });
+  }
+
+  public sendAudioCommand(command: RemoteAudioCommand): boolean {
+    return this.send({ type: 'AUDIO_COMMAND', command });
+  }
+
+  public sendAudioState(audioState: RemoteAudioStateSnapshot): boolean {
+    return this.send({ type: 'AUDIO_STATE', audioState });
   }
 
   public sendVaultUpdated(): void {

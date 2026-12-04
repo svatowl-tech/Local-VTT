@@ -8,13 +8,35 @@ services:
       PROXY_AUTH_ADD: "false"
 
   web:
-    image: ghcr.io/OWNER/REPO:latest
+    image: ghcr.io/svatowl-tech/local-vtt:latest
     restart: on-failure
+    labels:
+      - "com.centurylinklabs.watchtower.enable=true"
+      - "com.centurylinklabs.watchtower.scope=aethermap"
     environment:
       NODE_ENV: production
       PORT: 3000
       DATA_DIR: /app/data
+      UMBREL_APP_ID: aethermap-aethermap
+      GITHUB_REPO: svatowl-tech/Local-VTT
+      UPDATE_CHANNEL: all
+      WATCHTOWER_API_URL: http://updater:8080/v1/update
+      WATCHTOWER_HTTP_API_TOKEN: ${APP_SEED}
       GEMINI_API_KEY: ""
       POLZA_AI_API_KEY: ""
     volumes:
       - ${APP_DATA_DIR}/data:/app/data
+
+  updater:
+    image: nickfedor/watchtower:latest
+    restart: unless-stopped
+    labels:
+      - "com.centurylinklabs.watchtower.enable=false"
+    command: --http-api-update --scope aethermap --cleanup
+    environment:
+      WATCHTOWER_HTTP_API_UPDATE: "true"
+      WATCHTOWER_HTTP_API_TOKEN: ${APP_SEED}
+      WATCHTOWER_CLEANUP: "true"
+      WATCHTOWER_SCOPE: aethermap
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock

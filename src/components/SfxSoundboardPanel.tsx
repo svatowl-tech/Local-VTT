@@ -2,7 +2,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import { audioEngine } from '../services/audioEngine';
 import { SoundEffect } from '../types';
 import { FloatingWindow } from './FloatingWindow';
-import { uploadAssetToServer } from '../services/apiClient';
+import { uploadAssetToServer, uploadBatchAssetsToServer, uploadZipLibraryToServer } from '../services/apiClient';
+import { diskAssetAutoSync } from '../services/diskAssetAutoSync';
 import {
   Zap,
   Volume1,
@@ -17,6 +18,9 @@ import {
   Sliders,
   Maximize2,
   Minimize2,
+  Archive,
+  RefreshCw,
+  Check,
 } from 'lucide-react';
 
 interface Props {
@@ -69,6 +73,55 @@ export const SfxSoundboardPanel: React.FC<Props> = ({
   const [newSfxUrl, setNewSfxUrl] = useState<string>('');
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const packInputRef = useRef<HTMLInputElement>(null);
+  const [isUploadingPack, setIsUploadingPack] = useState<boolean>(false);
+  const [uploadPackStatus, setUploadPackStatus] = useState<string | null>(null);
+
+  const handleBatchOrZipSfxUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const rawFiles = e.target.files;
+    if (!rawFiles || rawFiles.length === 0) return;
+    const files = Array.from(rawFiles);
+    const targetCategory = activeCategory !== 'all' ? activeCategory : (newSfxCategory || 'Combat');
+
+    setIsUploadingPack(true);
+    setUploadPackStatus(`Загрузка звуков (${files.length})...`);
+
+    try {
+      const zipFiles = files.filter((f) => f.name.toLowerCase().endsWith('.zip'));
+      const audioFiles = files.filter((f) => !f.name.toLowerCase().endsWith('.zip'));
+
+      for (const zf of zipFiles) {
+        setUploadPackStatus(`Распаковка архива «${zf.name}» в sfx/${targetCategory}...`);
+        await uploadZipLibraryToServer(zf, { section: 'sfx', category: targetCategory });
+      }
+
+      if (audioFiles.length > 0) {
+        const entries = audioFiles.map((file) => ({
+          file,
+          relativePath: `${targetCategory}/${file.name}`,
+        }));
+        await uploadBatchAssetsToServer(entries, {
+          section: 'sfx',
+          category: targetCategory,
+          autoDetectSections: false,
+          onProgress: (done, total) => {
+            setUploadPackStatus(`Сохранение SFX: ${done}/${total}...`);
+          },
+        });
+      }
+
+      await diskAssetAutoSync.manualSync();
+      setUploadPackStatus(`Успешно добавлено в хранилище SFX!`);
+      setTimeout(() => setUploadPackStatus(null), 4000);
+    } catch (err: any) {
+      console.error('[SfxSoundboardPanel] SFX pack upload error:', err);
+      setUploadPackStatus(`Ошибка: ${err?.message || 'Сбой загрузки'}`);
+      setTimeout(() => setUploadPackStatus(null), 5000);
+    } finally {
+      setIsUploadingPack(false);
+      if (packInputRef.current) packInputRef.current.value = '';
+    }
+  };
 
   useEffect(() => {
     let lastState = audioEngine.getState();
@@ -207,7 +260,7 @@ export const SfxSoundboardPanel: React.FC<Props> = ({
 
           <button
             onClick={() => setIsAddingSfx(!isAddingSfx)}
-            className={`px-2.5 py-1 rounded-xl text-xs font-bold transition-all flex items-center space-x-1 shrink-0 ${
+            className={`px-2.5 py-1 rounded-xl text-xs font-bold transition-all flex items-center space-x-1 shrink-0 cursor-pointer ${
               isAddingSfx
                 ? 'bg-zinc-800 text-zinc-300 border border-zinc-700'
                 : 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40'
@@ -216,8 +269,41 @@ export const SfxSoundboardPanel: React.FC<Props> = ({
             <Plus className="w-3.5 h-3.5" />
             <span>{isAddingSfx ? 'Отмена' : 'Создать'}</span>
           </button>
+
+          <label
+            className="px-2.5 py-1 rounded-xl text-xs font-semibold bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-700 transition-all flex items-center space-x-1 shrink-0 cursor-pointer"
+            title="Импорт пака звуковых файлов или архива .ZIP"
+          >
+            {isUploadingPack ? (
+              <RefreshCw className="w-3.5 h-3.5 animate-spin text-amber-400" />
+            ) : (
+              <Archive className="w-3.5 h-3.5 text-cyan-400" />
+            )}
+            <span className="hidden sm:inline">Пак</span>
+            <input
+              type="file"
+              ref={packInputRef}
+              onChange={handleBatchOrZipSfxUpload}
+              accept="audio/*,.mp3,.ogg,.wav,.flac,.zip,application/zip"
+              multiple
+              className="hidden"
+              disabled={isUploadingPack}
+            />
+          </label>
         </div>
       </div>
+
+      {/* Sound pack upload banner */}
+      {uploadPackStatus && (
+        <div className="px-3 py-1.5 bg-amber-500/10 border-b border-amber-500/20 text-xs text-amber-300 flex items-center space-x-2 shrink-0">
+          {isUploadingPack ? (
+            <RefreshCw className="w-3 h-3 animate-spin text-amber-400 shrink-0" />
+          ) : (
+            <Check className="w-3 h-3 text-emerald-400 shrink-0" />
+          )}
+          <span className="truncate">{uploadPackStatus}</span>
+        </div>
+      )}
 
       {/* Add Custom SFX Form Drawer */}
       {isAddingSfx && (

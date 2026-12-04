@@ -10,31 +10,37 @@ import {
   updateInitiativeState,
 } from './syncState';
 
-export type WsClientRole = 'master' | 'player';
+export type WsClientRole = 'master' | 'player' | 'remote';
 
 export interface WsPresenceInfo {
   masterCount: number;
   playerCount: number;
+  remoteCount: number;
   totalClients: number;
 }
 
 let wssInstance: WebSocketServer | null = null;
 let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+let activeServerBuildId: string = String(Date.now());
+let lastAudioState: Record<string, unknown> | null = null;
 
 const clientRoles = new WeakMap<WebSocket, WsClientRole>();
 const clientAlive = new WeakMap<WebSocket, boolean>();
 
 function getPresence(): WsPresenceInfo {
   if (!wssInstance) {
-    return { masterCount: 0, playerCount: 0, totalClients: 0 };
+    return { masterCount: 0, playerCount: 0, remoteCount: 0, totalClients: 0 };
   }
   let masterCount = 0;
   let playerCount = 0;
+  let remoteCount = 0;
   wssInstance.clients.forEach((client) => {
     if (client.readyState === WebSocket.OPEN) {
       const role = clientRoles.get(client) || 'master';
       if (role === 'player') {
         playerCount++;
+      } else if (role === 'remote') {
+        remoteCount++;
       } else {
         masterCount++;
       }
@@ -43,7 +49,8 @@ function getPresence(): WsPresenceInfo {
   return {
     masterCount,
     playerCount,
-    totalClients: masterCount + playerCount,
+    remoteCount,
+    totalClients: masterCount + playerCount + remoteCount,
   };
 }
 
@@ -83,13 +90,18 @@ function parseRoleFromUrl(urlStr?: string): WsClientRole {
   try {
     const parsed = new URL(urlStr, 'http://localhost');
     const role = parsed.searchParams.get('role');
-    return role === 'player' ? 'player' : 'master';
+    if (role === 'player') return 'player';
+    if (role === 'remote') return 'remote';
+    return 'master';
   } catch {
     return 'master';
   }
 }
 
-export function initWsSyncServer(httpServer: http.Server): WebSocketServer {
+export function initWsSyncServer(httpServer: http.Server, serverBuildId?: string): WebSocketServer {
+  if (serverBuildId) {
+    activeServerBuildId = serverBuildId;
+  }
   if (wssInstance) {
     return wssInstance;
   }
@@ -112,7 +124,9 @@ export function initWsSyncServer(httpServer: http.Server): WebSocketServer {
       type: 'INIT_STATE',
       session: getSessionState(),
       initiative: getInitiativeState(),
+      audioState: lastAudioState,
       presence: getPresence(),
+      serverBuildId: activeServerBuildId,
       timestamp: Date.now(),
     });
 
@@ -142,7 +156,8 @@ export function initWsSyncServer(httpServer: http.Server): WebSocketServer {
         }
 
         case 'SET_ROLE': {
-          const nextRole: WsClientRole = msg.role === 'player' ? 'player' : 'master';
+          const nextRole: WsClientRole =
+            msg.role === 'player' ? 'player' : msg.role === 'remote' ? 'remote' : 'master';
           clientRoles.set(ws, nextRole);
           broadcastPresence();
           break;
@@ -153,7 +168,9 @@ export function initWsSyncServer(httpServer: http.Server): WebSocketServer {
             type: 'INIT_STATE',
             session: getSessionState(),
             initiative: getInitiativeState(),
+            audioState: lastAudioState,
             presence: getPresence(),
+            serverBuildId: activeServerBuildId,
             timestamp: Date.now(),
           });
           break;
@@ -226,6 +243,35 @@ export function initWsSyncServer(httpServer: http.Server): WebSocketServer {
               {
                 type: 'INITIATIVE_UPDATE',
                 payload: updated,
+                timestamp: Date.now(),
+              },
+              ws
+            );
+          }
+          break;
+        }
+
+        case 'AUDIO_COMMAND': {
+          if (msg.command && typeof msg.command === 'object') {
+            broadcastWsEvent(
+              {
+                type: 'AUDIO_COMMAND',
+                command: msg.command,
+                timestamp: Date.now(),
+              },
+              ws
+            );
+          }
+          break;
+        }
+
+        case 'AUDIO_STATE': {
+          if (msg.audioState && typeof msg.audioState === 'object') {
+            lastAudioState = msg.audioState;
+            broadcastWsEvent(
+              {
+                type: 'AUDIO_STATE',
+                audioState: msg.audioState,
                 timestamp: Date.now(),
               },
               ws

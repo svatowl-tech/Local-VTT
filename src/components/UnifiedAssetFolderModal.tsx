@@ -45,6 +45,12 @@ import { checkIsTauri } from '../utils/apiUrlHelper';
 import { mapLibraryCatalog } from '../services/mapLibraryCatalog';
 import { audioEngine } from '../services/audioEngine';
 import { diskAssetAutoSync, DiskSyncState } from '../services/diskAssetAutoSync';
+import {
+  fetchServerStorageInfo,
+  ServerStorageInfo,
+  uploadBatchAssetsToServer,
+  uploadZipLibraryToServer,
+} from '../services/apiClient';
 import { TabletopSessionState, MapItem } from '../types';
 import { autoTagResource } from '../utils/taggingEngine';
 import { SystemSelectorSection } from './systems/SystemSelectorSection';
@@ -86,6 +92,9 @@ export const UnifiedAssetFolderModal: React.FC<Props> = ({
   // Tauri custom path state
   const [tauriPath, setTauriPath] = useState<string>(() => localStorage.getItem('aethermap_tauri_folder_path') || 'assets');
   const [showTauriPathInput, setShowTauriPathInput] = useState<boolean>(false);
+  const [storageInfo, setStorageInfo] = useState<ServerStorageInfo | null>(null);
+  const [uploadTargetSection, setUploadTargetSection] = useState<'auto' | 'maps' | 'props' | 'music' | 'sfx' | 'effects'>('auto');
+  const [uploadDefaultCategory, setUploadDefaultCategory] = useState<string>('Custom');
 
   // Universal Data Parser & Lore Management State
   const [isParserOpen, setIsParserOpen] = useState<boolean>(false);
@@ -154,6 +163,13 @@ export const UnifiedAssetFolderModal: React.FC<Props> = ({
     }
   };
 
+  useEffect(() => {
+    if (!isOpen) return;
+    fetchServerStorageInfo().then((info) => {
+      if (info) setStorageInfo(info);
+    });
+  }, [isOpen, syncState.lastSyncedAt]);
+
   const handleManualRescan = async () => {
     try {
       setLoading(true);
@@ -161,6 +177,8 @@ export const UnifiedAssetFolderModal: React.FC<Props> = ({
       setStatusMessage(null);
 
       const result = await diskAssetAutoSync.manualSync();
+      const info = await fetchServerStorageInfo();
+      if (info) setStorageInfo(info);
 
       if (result.success) {
         setStatusMessage({
@@ -220,10 +238,52 @@ export const UnifiedAssetFolderModal: React.FC<Props> = ({
     }
   };
 
-  const handleDirectoryInputFallback = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!e.target.files || e.target.files.length === 0) return;
-    const parsed = parseUploadedDirectoryFiles(e.target.files);
+  const handleDirectoryInputFallback = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const fileList = e.target.files;
+    if (!fileList || fileList.length === 0) return;
+    const filesArray = Array.from(fileList);
+    e.target.value = '';
 
+    setLoading(true);
+    setStatusMessage(null);
+    setScanProgress(`Загрузка файлов на сервер (0 / ${filesArray.length})...`);
+
+    try {
+      const entries = filesArray.map((file) => ({
+        file,
+        relativePath: (file as any).webkitRelativePath || file.name,
+      }));
+
+      const result = await uploadBatchAssetsToServer(entries, {
+        section: uploadTargetSection === 'auto' ? 'maps' : uploadTargetSection,
+        category: uploadDefaultCategory.trim() || 'Custom',
+        autoDetectSections: uploadTargetSection === 'auto',
+        chunkSize: 20,
+        onProgress: (processed, total, currentLabel) => {
+          setScanProgress(
+            `Загрузка на сервер Umbrel: ${processed} / ${total}${currentLabel ? ` (${currentLabel})` : ''}...`
+          );
+        },
+      });
+
+      await diskAssetAutoSync.manualSync();
+      const info = await fetchServerStorageInfo();
+      if (info) setStorageInfo(info);
+
+      setStatusMessage({
+        text: `Загружено на сервер: ${result.uploadedCount} файлов (пропущено дубликатов: ${result.skippedCount}). Библиотека синхронизирована!`,
+        type: 'success',
+      });
+      return;
+    } catch (serverErr: any) {
+      console.warn('[UnifiedAssetFolderModal] Server batch upload failed, trying local fallback:', serverErr);
+    } finally {
+      setLoading(false);
+      setScanProgress('');
+    }
+
+    // Local browser fallback only when backend server is unreachable
+    const parsed = parseUploadedDirectoryFiles(fileList);
     const uploadedMaps: MapItem[] = parsed.maps.map((m) => {
       const url = URL.createObjectURL(m.file);
       const category = m.category || 'Общее';
@@ -277,8 +337,6 @@ export const UnifiedAssetFolderModal: React.FC<Props> = ({
     });
 
     const allUploadedMapItems = [...uploadedMaps, ...uploadedProps];
-
-    // Group music files by playlist
     const playlistsMap = new Map<string, Array<{ title: string; url: string }>>();
     parsed.music.forEach((m) => {
       const pName = m.playlist || 'Саундтреки';
@@ -292,39 +350,60 @@ export const UnifiedAssetFolderModal: React.FC<Props> = ({
       playlistsToLoad.push({ playlistName, tracks });
     });
 
-    // Group sfx files
     const sfxToLoad: Array<{ name: string; bank: string; url: string }> = parsed.sfx.map((s) => ({
       name: s.name,
       bank: s.bank || 'Общие SFX',
       url: URL.createObjectURL(s.file),
     }));
 
-    if (playlistsToLoad.length > 0) {
-      audioEngine.loadDiscoveredPlaylists(playlistsToLoad);
-    }
-    if (sfxToLoad.length > 0) {
-      audioEngine.loadDiscoveredSFX(sfxToLoad);
-    }
+    if (playlistsToLoad.length > 0) audioEngine.loadDiscoveredPlaylists(playlistsToLoad);
+    if (sfxToLoad.length > 0) audioEngine.loadDiscoveredSFX(sfxToLoad);
 
     const newCategories = Array.from(
-      new Set([
-        ...(session.mapCategories || []),
-        ...allUploadedMapItems.map((m) => m.category),
-      ])
+      new Set([...(session.mapCategories || []), ...allUploadedMapItems.map((m) => m.category)])
     );
     onUpdateCategories(newCategories);
-
-    // Save to Map Library Catalog
     mapLibraryCatalog.mergeLibraryMaps(allUploadedMapItems, newCategories);
-
     if (session.maps.length === 0 && allUploadedMapItems.length > 0) {
       onUpdateMaps([allUploadedMapItems[0]], allUploadedMapItems[0].id);
     }
 
     setStatusMessage({
-      text: `Импортировано в библиотеку: ${allUploadedMapItems.length} карт, ${playlistsToLoad.length} плейлистов, ${sfxToLoad.length} SFX!`,
-      type: 'success',
+      text: `Локальный импорт (сервер недоступен): ${allUploadedMapItems.length} карт, ${playlistsToLoad.length} плейлистов, ${sfxToLoad.length} SFX.`,
+      type: 'info',
     });
+  };
+
+  const handleZipLibraryUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    e.target.value = '';
+
+    setLoading(true);
+    setStatusMessage(null);
+    setScanProgress(`Распаковка ZIP-архива «${file.name}» на сервере Umbrel...`);
+    try {
+      const result = await uploadZipLibraryToServer(file, {
+        section: uploadTargetSection === 'auto' ? 'maps' : uploadTargetSection,
+        category: uploadDefaultCategory.trim() || 'Custom',
+      });
+      await diskAssetAutoSync.manualSync();
+      const info = await fetchServerStorageInfo();
+      if (info) setStorageInfo(info);
+
+      setStatusMessage({
+        text: `ZIP-архив распакован в хранилище: добавлено ${result.uploadedCount} файлов (пропущено дублей: ${result.skippedCount}).`,
+        type: 'success',
+      });
+    } catch (err: any) {
+      setStatusMessage({
+        text: err?.message || 'Не удалось распаковать ZIP-архив на сервере',
+        type: 'error',
+      });
+    } finally {
+      setLoading(false);
+      setScanProgress('');
+    }
   };
 
   if (!isOpen) return null;
@@ -845,35 +924,85 @@ export const UnifiedAssetFolderModal: React.FC<Props> = ({
           </div>
         )}
 
-        {/* TAB 4: GENERAL MEDIA ASSETS (Maps, Props, Music, SFX) */}
+        {/* TAB 4: GENERAL MEDIA ASSETS & UMBREL SERVER STORAGE */}
         {activeTab === 'assets' && (
           <div className="space-y-4">
-            {/* Sync Mode Information Note */}
-            <div className="p-3.5 bg-zinc-900/60 border border-zinc-800/80 rounded-xl flex items-start space-x-3 text-xs text-zinc-300">
-              <Sparkles className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-              <div className="space-y-0.5">
-                <span className="font-semibold text-zinc-200">Синхронизация контента стола:</span>
-                <p className="text-[11px] text-zinc-400">
-                  Привязанная папка сохраняется между перезапусками приложения. Когда вы добавляете новые карты, звуки или токены на диск — просто нажмите зелёную кнопку «Обновить контент» в верхней панели.
+            {/* Umbrel OS Server Volume Overview */}
+            <div className="p-4 bg-zinc-950 border border-emerald-500/30 rounded-2xl space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center space-x-2.5">
+                  <HardDrive className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <div>
+                    <h4 className="font-bold text-xs text-zinc-100">
+                      Постоянное хранилище сервера {storageInfo?.isDockerDataDir ? '(Umbrel OS Volume)' : '(Локальный диск)'}
+                    </h4>
+                    <p className="text-[11px] text-zinc-400 font-mono">
+                      {storageInfo?.rootPath || '/app/data'} • Всего {storageInfo?.totalFiles ?? totalCount} файлов (
+                      {((storageInfo?.totalBytes || 0) / (1024 * 1024)).toFixed(1)} МБ)
+                    </p>
+                  </div>
+                </div>
+                <span className="px-2.5 py-0.5 bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 rounded-full text-[10px] font-semibold">
+                  Синхронизация с сервером
+                </span>
+              </div>
+
+              <div className="p-3 bg-zinc-900/70 border border-zinc-800 rounded-xl text-[11px] text-zinc-300 space-y-1">
+                <p>
+                  <strong>Способ 1 (быстрый импорт с ноутбука/телефона):</strong> выберите папку с готовой библиотекой, несколько файлов или <code className="text-amber-300 font-mono">.zip</code> архив ниже — файлы загрузятся прямо в <code className="text-emerald-300 font-mono">maps/</code> с сохранением подпапок-категорий и защитой от дубликатов.
+                </p>
+                <p className="text-zinc-400">
+                  <strong>Способ 2 (напрямую на Umbrel OS):</strong> скопируйте ваши папки карт в директорию приложения <code className="text-emerald-300 font-mono">./data/maps/</code> (через Samba / SFTP / Umbrel Files) и нажмите «Обновить контент». Все сгенерированные карты также автоматически сохраняются в <code className="text-emerald-300 font-mono">maps/</code>.
                 </p>
               </div>
             </div>
 
-            {/* Directory Upload Fallback */}
-            <div className="p-4 bg-zinc-950/80 border border-zinc-800 rounded-2xl space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center space-x-2 text-zinc-200 font-semibold text-xs">
+            {/* Batch Folder / Multi-File / ZIP Upload to Server */}
+            <div className="p-4 bg-zinc-950/90 border border-zinc-800 rounded-2xl space-y-3">
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <div className="flex items-center space-x-2 text-zinc-100 font-semibold text-xs">
                   <Upload className="w-4 h-4 text-amber-400" />
-                  <span>Загрузка папки целиком (Резервный метод)</span>
+                  <span>Импорт готовой библиотеки и пополнение хранилища</span>
                 </div>
               </div>
-              <p className="text-[11px] text-zinc-400">
-                Если браузер не поддерживает прямой доступ к диску через API, вы можете перетащить или выбрать папку с ассетами вручную:
-              </p>
-              <div>
-                <label className="cursor-pointer inline-flex items-center space-x-2 px-3.5 py-2 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 rounded-xl text-xs font-semibold transition-all">
-                  <Folder className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Импортировать папку с файлами</span>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="text-[10px] uppercase font-bold text-zinc-400 block mb-1">
+                    Целевой раздел на сервере
+                  </label>
+                  <select
+                    value={uploadTargetSection}
+                    onChange={(e) => setUploadTargetSection(e.target.value as any)}
+                    className="w-full bg-zinc-900 border border-zinc-700 rounded-xl px-3 py-2 text-xs text-zinc-200 outline-none focus:border-amber-500"
+                  >
+                    <option value="auto">Авто (определить по именам папок / подпапки → категории карт)</option>
+                    <option value="maps">Карты стола (maps/)</option>
+                    <option value="props">Токены и объекты (props/)</option>
+                    <option value="music">Музыка и треки (music/)</option>
+                    <option value="sfx">Звуковые эффекты (sfx/)</option>
+                    <option value="effects">Видео-эффекты (effects/)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-[10px] uppercase font-bold text-zinc-400 block mb-1">
+                    Категория по умолчанию (для файлов без подпапок)
+                  </label>
+                  <input
+                    type="text"
+                    value={uploadDefaultCategory}
+                    onChange={(e) => setUploadDefaultCategory(e.target.value)}
+                    placeholder="Custom"
+                    className="w-full bg-zinc-900 border border-zinc-700 rounded-xl px-3 py-2 text-xs text-zinc-200 outline-none focus:border-amber-500"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-2 pt-1">
+                <label className="cursor-pointer inline-flex items-center space-x-2 px-3.5 py-2 bg-amber-500 hover:bg-amber-400 text-zinc-950 rounded-xl text-xs font-bold transition-all shadow-md">
+                  <Folder className="w-3.5 h-3.5" />
+                  <span>Загрузить папку целиком</span>
                   <input
                     type="file"
                     // @ts-ignore
@@ -881,6 +1010,29 @@ export const UnifiedAssetFolderModal: React.FC<Props> = ({
                     directory=""
                     multiple
                     onChange={handleDirectoryInputFallback}
+                    className="hidden"
+                  />
+                </label>
+
+                <label className="cursor-pointer inline-flex items-center space-x-2 px-3.5 py-2 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 rounded-xl text-xs font-semibold transition-all">
+                  <FileUp className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Выбрать несколько файлов</span>
+                  <input
+                    type="file"
+                    multiple
+                    accept="image/*,video/*,audio/*,.png,.jpg,.jpeg,.webp,.gif,.svg,.mp4,.webm,.mp3,.ogg,.wav"
+                    onChange={handleDirectoryInputFallback}
+                    className="hidden"
+                  />
+                </label>
+
+                <label className="cursor-pointer inline-flex items-center space-x-2 px-3.5 py-2 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 rounded-xl text-xs font-semibold transition-all">
+                  <Database className="w-3.5 h-3.5 text-cyan-400" />
+                  <span>Импорт .ZIP архива</span>
+                  <input
+                    type="file"
+                    accept=".zip,application/zip"
+                    onChange={handleZipLibraryUpload}
                     className="hidden"
                   />
                 </label>

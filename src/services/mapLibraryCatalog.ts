@@ -79,13 +79,61 @@ class MapLibraryCatalogService {
 
   public mergeLibraryMaps(newMaps: MapItem[], categories?: string[]): void {
     const existingIds = new Set(this.libraryMaps.map((m) => m.id));
-    const toAdd = newMaps.filter((m) => !existingIds.has(m.id));
+    const existingUrls = new Set(this.libraryMaps.map((m) => m.url));
+    const toAdd = newMaps.filter((m) => !existingIds.has(m.id) && !existingUrls.has(m.url));
 
     if (toAdd.length > 0) {
       this.libraryMaps = [...this.libraryMaps, ...toAdd];
     }
     if (categories && categories.length > 0) {
       this.categories = Array.from(new Set([...this.categories, ...categories]));
+    }
+    this.notify();
+  }
+
+  /**
+   * Reconciles server-backed disk maps (`/api/assets/file/...`) with the live server scan
+   * so deletions, renames, or folder moves on Umbrel OS reflect accurately while preserving non-disk items.
+   */
+  public reconcileServerMaps(serverMaps: MapItem[], categories?: string[]): void {
+    const nonServerMaps = this.libraryMaps.filter(
+      (m) => !m.url || !m.url.startsWith('/api/assets/file/')
+    );
+    const seenUrls = new Set<string>();
+    const combined: MapItem[] = [];
+
+    for (const m of serverMaps) {
+      if (m.url && !seenUrls.has(m.url)) {
+        seenUrls.add(m.url);
+        combined.push(m);
+      }
+    }
+    for (const m of nonServerMaps) {
+      if (!m.url || !seenUrls.has(m.url)) {
+        if (m.url) seenUrls.add(m.url);
+        combined.push(m);
+      }
+    }
+
+    this.libraryMaps = combined;
+    if (categories && categories.length > 0) {
+      this.categories = Array.from(new Set([...this.categories, ...categories]));
+    }
+    this.notify();
+  }
+
+  public updateMapCategory(mapId: string, category: string, newUrl?: string): void {
+    this.libraryMaps = this.libraryMaps.map((m) =>
+      m.id === mapId
+        ? {
+            ...m,
+            category,
+            ...(newUrl ? { url: newUrl, thumbnailUrl: newUrl } : {}),
+          }
+        : m
+    );
+    if (category && !this.categories.includes(category)) {
+      this.categories = [...this.categories, category];
     }
     this.notify();
   }

@@ -234,6 +234,24 @@ class TauriWindowManager {
     return false;
   }
 
+  public isRemoteWindow(): boolean {
+    if (typeof window === 'undefined') return false;
+    const path = window.location.pathname.toLowerCase();
+    const search = window.location.search.toLowerCase();
+    const hash = window.location.hash.toLowerCase();
+
+    return (
+      path === '/remote' ||
+      path.endsWith('/remote') ||
+      path.includes('/remote') ||
+      search.includes('view=remote') ||
+      search.includes('mode=remote') ||
+      search.includes('remote=1') ||
+      search.includes('remote=true') ||
+      hash.includes('remote')
+    );
+  }
+
   /**
    * Toggles click-through mode
    */

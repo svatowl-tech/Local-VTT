@@ -2,7 +2,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import { audioEngine } from '../services/audioEngine';
 import { AudioPlaylist, AudioTrack } from '../types';
 import { FloatingWindow } from './FloatingWindow';
-import { uploadAssetToServer } from '../services/apiClient';
+import { uploadAssetToServer, uploadBatchAssetsToServer, uploadZipLibraryToServer } from '../services/apiClient';
+import { diskAssetAutoSync } from '../services/diskAssetAutoSync';
 import {
   Music,
   Play,
@@ -24,6 +25,8 @@ import {
   FolderPlus,
   Sliders,
   Sparkles,
+  Archive,
+  RefreshCw,
 } from 'lucide-react';
 
 interface Props {
@@ -53,6 +56,8 @@ export const AudioPlayerModal: React.FC<Props> = ({
   const [isAddingTrack, setIsAddingTrack] = useState<boolean>(false);
   const [trackTitleInput, setTrackTitleInput] = useState<string>('');
   const [trackUrlInput, setTrackUrlInput] = useState<string>('');
+  const [isUploading, setIsUploading] = useState<boolean>(false);
+  const [uploadStatus, setUploadStatus] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -129,26 +134,52 @@ export const AudioPlayerModal: React.FC<Props> = ({
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0 || !selectedPlaylist) return;
+    const rawFiles = e.target.files;
+    if (!rawFiles || rawFiles.length === 0 || !selectedPlaylist) return;
 
+    const files = Array.from(rawFiles);
     const playlistId = selectedPlaylist.id;
     const playlistName = selectedPlaylist.name || 'Custom';
 
-    for (const file of Array.from(files)) {
-      const cleanTitle = file.name.replace(/\.[^/.]+$/, '');
-      const uploaded = await uploadAssetToServer(file, 'music', playlistName);
-      const effectiveUrl = uploaded?.url || URL.createObjectURL(file);
+    setIsUploading(true);
+    setUploadStatus(`Загрузка аудиофайлов (${files.length})...`);
 
-      audioEngine.addTrackToPlaylist(playlistId, {
-        title: cleanTitle,
-        url: effectiveUrl,
-        artist: uploaded ? `Сервер (${playlistName})` : 'Локальный файл',
-      });
+    try {
+      const zipFiles = files.filter((f) => f.name.toLowerCase().endsWith('.zip'));
+      const audioFiles = files.filter((f) => !f.name.toLowerCase().endsWith('.zip'));
+
+      for (const zf of zipFiles) {
+        setUploadStatus(`Распаковка архива «${zf.name}» в плейлист «${playlistName}»...`);
+        await uploadZipLibraryToServer(zf, { section: 'music', category: playlistName });
+      }
+
+      if (audioFiles.length > 0) {
+        const entries = audioFiles.map((file) => ({
+          file,
+          relativePath: `${playlistName}/${file.name}`,
+        }));
+        await uploadBatchAssetsToServer(entries, {
+          section: 'music',
+          category: playlistName,
+          autoDetectSections: false,
+          onProgress: (done, total) => {
+            setUploadStatus(`Сохранение треков: ${done}/${total}...`);
+          },
+        });
+      }
+
+      await diskAssetAutoSync.manualSync();
+      setUploadStatus(`Успешно добавлено в «${playlistName}»!`);
+      setTimeout(() => setUploadStatus(null), 4000);
+    } catch (err: any) {
+      console.error('[AudioPlayerModal] Upload failed:', err);
+      setUploadStatus(`Ошибка: ${err?.message || 'Сбой загрузки'}`);
+      setTimeout(() => setUploadStatus(null), 5000);
+    } finally {
+      setIsUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      setIsAddingTrack(false);
     }
-
-    if (fileInputRef.current) fileInputRef.current.value = '';
-    setIsAddingTrack(false);
   };
 
   return (
@@ -334,6 +365,18 @@ export const AudioPlayerModal: React.FC<Props> = ({
                 </div>
               )}
 
+              {/* Upload Status Banner */}
+              {uploadStatus && (
+                <div className="px-4 py-2 bg-amber-500/10 border-b border-amber-500/20 text-xs text-amber-300 flex items-center space-x-2">
+                  {isUploading ? (
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin text-amber-400 shrink-0" />
+                  ) : (
+                    <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  )}
+                  <span className="truncate">{uploadStatus}</span>
+                </div>
+              )}
+
               {/* Add Track Form Panel */}
               {isAddingTrack && (
                 <div className="p-4 bg-zinc-950 border-b border-amber-500/30 flex flex-col space-y-3">
@@ -352,21 +395,32 @@ export const AudioPlayerModal: React.FC<Props> = ({
                     <div className="p-3 bg-zinc-900 border border-zinc-800 rounded-xl flex flex-col justify-between space-y-2">
                       <span className="text-xs font-semibold text-zinc-300 flex items-center space-x-1">
                         <Upload className="w-3.5 h-3.5 text-amber-400" />
-                        <span>Загрузить файлы MP3 / WAV / OGG с компьютера</span>
+                        <span>Загрузить аудиофайлы (MP3 / WAV / OGG) или .ZIP пак</span>
                       </span>
                       <input
                         type="file"
                         ref={fileInputRef}
                         onChange={handleFileUpload}
-                        accept="audio/*"
+                        accept="audio/*,.mp3,.ogg,.wav,.flac,.m4a,.aac,.zip,application/zip"
                         multiple
                         className="hidden"
                       />
                       <button
                         onClick={() => fileInputRef.current?.click()}
-                        className="w-full py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-100 rounded-lg text-xs font-bold transition-colors"
+                        disabled={isUploading}
+                        className="w-full py-2 bg-zinc-800 hover:bg-zinc-700 disabled:opacity-50 text-zinc-100 rounded-lg text-xs font-bold transition-colors flex items-center justify-center space-x-1.5 cursor-pointer"
                       >
-                        Выбрать аудиофайл(ы)
+                        {isUploading ? (
+                          <>
+                            <RefreshCw className="w-3.5 h-3.5 animate-spin text-amber-400" />
+                            <span>Загрузка...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Archive className="w-3.5 h-3.5 text-cyan-400" />
+                            <span>Выбрать аудиофайлы или .ZIP</span>
+                          </>
+                        )}
                       </button>
                     </div>
 

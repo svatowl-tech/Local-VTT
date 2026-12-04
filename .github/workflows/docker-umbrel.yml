@@ -44,6 +44,18 @@ jobs:
             type=ref,event=tag
             type=sha,prefix=sha-
 
+      - name: Extract build metadata
+        id: buildinfo
+        run: |
+          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+            APP_VER="${{ github.ref_name }}"
+            APP_VER="${APP_VER#v}"
+          else
+            APP_VER=$(node -p "require('./package.json').version || '1.0.0'")
+          fi
+          echo "version=${APP_VER}" >> "$GITHUB_OUTPUT"
+          echo "build_time=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
       - name: Build and push multi-architecture image
         uses: docker/build-push-action@v6
         with:
@@ -52,5 +64,10 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            APP_VERSION=${{ steps.buildinfo.outputs.version }}
+            APP_COMMIT=${{ github.sha }}
+            APP_BUILD_TIME=${{ steps.buildinfo.outputs.build_time }}
+            GITHUB_REPO=${{ github.repository }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

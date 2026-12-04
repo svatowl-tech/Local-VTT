@@ -7,7 +7,6 @@ import {
   X,
   Check,
   Copy,
-  Save,
   Brain,
   Terminal,
   RefreshCw,
@@ -22,10 +21,6 @@ import {
   Dice5,
   Compass,
   Cpu,
-  Globe,
-  Swords,
-  Crown,
-  Building,
 } from 'lucide-react';
 import {
   PolzaDataGenOptions,
@@ -38,6 +33,7 @@ import { polzaEntityAdapterService, AdaptedPolzaEntityResult } from '../../servi
 import { polzaService } from '../../services/polzaService';
 import { playUniversalSfx } from '../../utils/sfxAudio';
 import { copyToClipboard } from '../../utils/clipboardUtils';
+import { AiEndpointConfigBar } from './AiEndpointConfigBar';
 
 interface PolzaJsonModalProps {
   isOpen: boolean;
@@ -47,6 +43,38 @@ interface PolzaJsonModalProps {
   onGenerated?: (jsonData: any, imagePrompt?: string, entityType?: PolzaEntityType) => void;
 }
 
+const DEFAULT_TEXT_MODELS: PolzaTextModelInfo[] = [
+  {
+    id: 'gpt-4o-mini',
+    name: 'gpt-4o-mini',
+    provider: 'OpenAI / Cloud',
+    description: 'Быстрая универсальная модель со строгим JSON выводом.',
+    recommendedFor: 'Быстрая генерация NPC, монстров, предметов и квестов',
+    isDefault: true,
+  },
+  {
+    id: 'gpt-4o',
+    name: 'gpt-4o',
+    provider: 'OpenAI / Cloud',
+    description: 'Продвинутая модель для сложных кампаний и глубокого лора.',
+    recommendedFor: 'Многоактовые кампании и сложные механики',
+  },
+  {
+    id: 'llama3.1:8b',
+    name: 'llama3.1:8b (Ollama)',
+    provider: 'Ollama / Local',
+    description: 'Локальная модель Ollama. Задайте свой эндпоинт и обновите список моделей.',
+    recommendedFor: 'Автономная локальная работа без API ключа',
+  },
+  {
+    id: 'qwen2.5:14b',
+    name: 'qwen2.5:14b (Ollama)',
+    provider: 'Ollama / Local',
+    description: 'Сильная локальная модель для русского языка и JSON.',
+    recommendedFor: 'Локальная генерация статблоков и лора',
+  },
+];
+
 export const PolzaJsonModal: React.FC<PolzaJsonModalProps> = ({
   isOpen,
   onClose,
@@ -55,16 +83,26 @@ export const PolzaJsonModal: React.FC<PolzaJsonModalProps> = ({
   onGenerated,
 }) => {
   const [entityType, setEntityType] = useState<PolzaEntityType>(initialEntityType);
-  const [models, setModels] = useState<PolzaTextModelInfo[]>([]);
-  const [selectedModel, setSelectedModel] = useState<PolzaTextModelId>('deepseek/deepseek-r1-distill-llama-70b');
-  const [hasEnvKey, setHasEnvKey] = useState<boolean>(true);
+  const [models, setModels] = useState<PolzaTextModelInfo[]>(DEFAULT_TEXT_MODELS);
+  const [selectedModel, setSelectedModel] = useState<PolzaTextModelId>(
+    () => polzaService.getStoredTextModel() || 'gpt-4o-mini'
+  );
+  const [customModelInput, setCustomModelInput] = useState<string>('');
+
+  // Universal OpenAI endpoint state
+  const [baseUrl, setBaseUrl] = useState<string>(() => polzaService.getStoredBaseUrl());
   const [customApiKey, setCustomApiKey] = useState<string>(() => polzaService.getStoredApiKey());
+  const [hasEnvKey, setHasEnvKey] = useState<boolean>(false);
+  const [hasSavedKey, setHasSavedKey] = useState<boolean>(false);
+  const [isLoadingModels, setIsLoadingModels] = useState<boolean>(false);
+  const [modelsSource, setModelsSource] = useState<'openai_models' | 'ollama_tags' | 'error' | null>(null);
+  const [modelsError, setModelsError] = useState<string | null>(null);
 
   // Prompt options state
   const [userPrompt, setUserPrompt] = useState<string>('');
   const [cr, setCr] = useState<string>('8');
   const [monsterSize, setMonsterSize] = useState<string>('Большой');
-  const [monsterType, setMonsterType] = useState<string>('Аберрация');
+  const [monsterType] = useState<string>('Аберрация');
   const [environment, setEnvironment] = useState<string>('Подземелья, корабль, заброшенные руины');
   const [specialFeatures, setSpecialFeatures] = useState<string>('Кислотная кровь, скрытность, ядовитый укус');
 
@@ -72,7 +110,7 @@ export const PolzaJsonModal: React.FC<PolzaJsonModalProps> = ({
   const [race, setRace] = useState<string>('Кенку');
   const [classType, setClassType] = useState<string>('Плут (Вор)');
   const [gender, setGender] = useState<string>('Мужской');
-  const [attitude, setAttitude] = useState<string>('Скрытный торговец');
+  const [attitude] = useState<string>('Скрытный торговец');
   const [faction, setFaction] = useState<string>('Гильдия Воров');
 
   // Location
@@ -80,13 +118,13 @@ export const PolzaJsonModal: React.FC<PolzaJsonModalProps> = ({
   const [dangerAtmosphere, setDangerAtmosphere] = useState<string>('Высокая опасность, зловещий шепот волн');
 
   // Quest / Campaign
-  const [questCategory, setQuestCategory] = useState<'main' | 'side' | 'bounty'>('main');
+  const [questCategory] = useState<'main' | 'side' | 'bounty'>('main');
   const [partyLevel, setPartyLevel] = useState<string>('3-5');
   const [campaignSetting, setCampaignSetting] = useState<string>('Готическое фэнтези / Холодные земли');
-  const [actsCount, setActsCount] = useState<number>(3);
+  const [actsCount] = useState<number>(3);
 
   // Rule
-  const [ruleCategory, setRuleCategory] = useState<string>('Хоррор / Безумие');
+  const [ruleCategory] = useState<string>('Хоррор / Безумие');
 
   // General settings
   const [autoSave, setAutoSave] = useState<boolean>(true);
@@ -100,38 +138,92 @@ export const PolzaJsonModal: React.FC<PolzaJsonModalProps> = ({
   const [copied, setCopied] = useState<boolean>(false);
   const [showReasoning, setShowReasoning] = useState<boolean>(true);
 
-  // Sync initial state when modal opens
-  useEffect(() => {
-    if (isOpen) {
-      if (initialEntityType) setEntityType(initialEntityType);
-      if (initialOptions) {
-        if (initialOptions.userPrompt) setUserPrompt(initialOptions.userPrompt);
-        if (initialOptions.cr) setCr(initialOptions.cr);
-        if (initialOptions.monsterSize) setMonsterSize(initialOptions.monsterSize);
-        if (initialOptions.monsterType) setMonsterType(initialOptions.monsterType);
-        if (initialOptions.environment) setEnvironment(initialOptions.environment);
-        if (initialOptions.race) setRace(initialOptions.race);
-        if (initialOptions.classType) setClassType(initialOptions.classType);
-        if (initialOptions.gender) setGender(initialOptions.gender);
-        if (initialOptions.locationType) setLocationType(initialOptions.locationType);
-        if (initialOptions.existingMapName) setUserPrompt(`Описание и лор для карты: ${initialOptions.existingMapName}`);
+  const refreshEndpointModels = async (overrideUrl?: string, overrideKey?: string) => {
+    setIsLoadingModels(true);
+    setModelsError(null);
+    const targetUrl = overrideUrl !== undefined ? overrideUrl : baseUrl;
+    const targetKey = overrideKey !== undefined ? overrideKey : customApiKey;
+
+    try {
+      const discovered = await polzaService.fetchEndpointModels(targetUrl, targetKey);
+      setModelsSource(discovered.source);
+
+      if (discovered.models.length > 0) {
+        const mapped: PolzaTextModelInfo[] = discovered.models.map((m) => ({
+          id: m.id,
+          name: m.name || m.id,
+          provider: m.provider || 'OpenAI API',
+          description: m.description || `Модель ${m.id}`,
+          recommendedFor: m.provider || 'OpenAI API',
+        }));
+        setModels(mapped);
+        setModelsError(null);
+
+        const storedModel = polzaService.getStoredTextModel();
+        const existsInList = mapped.some((m) => m.id === storedModel);
+        if (!existsInList && mapped[0]) {
+          setSelectedModel(mapped[0].id);
+          polzaService.setStoredTextModel(mapped[0].id);
+        } else if (existsInList) {
+          setSelectedModel(storedModel);
+        }
+      } else {
+        setModels(
+          discovered.fallbackTextModels.length > 0 ? discovered.fallbackTextModels : DEFAULT_TEXT_MODELS
+        );
+        setModelsError(discovered.error || null);
       }
-      fetchModels();
+    } catch (err: any) {
+      setModelsError(err?.message || 'Не удалось получить список моделей');
+    } finally {
+      setIsLoadingModels(false);
     }
+  };
+
+  useEffect(() => {
+    if (!isOpen) return;
+
+    if (initialEntityType) setEntityType(initialEntityType);
+    if (initialOptions) {
+      if (initialOptions.userPrompt) setUserPrompt(initialOptions.userPrompt);
+      if (initialOptions.cr) setCr(initialOptions.cr);
+      if (initialOptions.monsterSize) setMonsterSize(initialOptions.monsterSize);
+      if (initialOptions.environment) setEnvironment(initialOptions.environment);
+      if (initialOptions.race) setRace(initialOptions.race);
+      if (initialOptions.classType) setClassType(initialOptions.classType);
+      if (initialOptions.gender) setGender(initialOptions.gender);
+      if (initialOptions.locationType) setLocationType(initialOptions.locationType);
+      if (initialOptions.existingMapName) {
+        setUserPrompt(`Описание и лор для карты: ${initialOptions.existingMapName}`);
+      }
+    }
+
+    let cancelled = false;
+    const init = async () => {
+      const cfg = await polzaService.getServerConfig();
+      if (cancelled) return;
+      setHasEnvKey(cfg.hasEnvKey);
+      setHasSavedKey(cfg.hasSavedKey);
+
+      const effectiveUrl = polzaService.getStoredBaseUrl() || cfg.baseUrl;
+      if (!polzaService.getStoredBaseUrl() && cfg.baseUrl) {
+        setBaseUrl(cfg.baseUrl);
+      }
+      await refreshEndpointModels(effectiveUrl, polzaService.getStoredApiKey());
+    };
+    void init();
+
+    return () => {
+      cancelled = true;
+    };
   }, [isOpen, initialEntityType, initialOptions]);
 
-  const fetchModels = async () => {
-    try {
-      const res = await fetch('/api/polza/text-models');
-      const data = await res.json();
-      if (data.success && Array.isArray(data.models)) {
-        setModels(data.models);
-        if (data.defaultModel) setSelectedModel(data.defaultModel);
-        setHasEnvKey(data.hasEnvKey);
-      }
-    } catch (err) {
-      console.warn('Failed to load text models:', err);
-    }
+  const effectiveModelId = customModelInput.trim() || selectedModel;
+
+  const handleModelSelectChange = (modelId: string) => {
+    setSelectedModel(modelId);
+    setCustomModelInput('');
+    polzaService.setStoredTextModel(modelId);
   };
 
   const handleGenerate = async () => {
@@ -163,12 +255,13 @@ export const PolzaJsonModal: React.FC<PolzaJsonModalProps> = ({
     };
 
     try {
-      const res = await fetch('/api/polza/generate-json', {
+      const res = await fetch('/api/ai/generate-json', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          model: selectedModel,
+          model: effectiveModelId,
           options,
+          baseUrl: baseUrl.trim() || undefined,
           customApiKey: customApiKey.trim() || undefined,
           autoSaveToDatabase: autoSave,
         }),
@@ -176,7 +269,7 @@ export const PolzaJsonModal: React.FC<PolzaJsonModalProps> = ({
 
       const data: PolzaDataGenResponse = await res.json();
       if (!res.ok || !data.success) {
-        setErrorMsg(data.error || 'Ошибка при генерации JSON через Polza AI');
+        setErrorMsg(data.error || 'Ошибка при генерации JSON через AI');
       } else {
         setResult(data);
         if (data.jsonData) {
@@ -236,6 +329,8 @@ export const PolzaJsonModal: React.FC<PolzaJsonModalProps> = ({
 
   if (!isOpen) return null;
 
+  const modelListHasSelected = models.some((m) => m.id === selectedModel);
+
   return createPortal(
     <div className="fixed inset-0 z-[99999] flex items-center justify-center p-3 sm:p-5 bg-black/80 backdrop-blur-md animate-in fade-in duration-150 overflow-hidden">
       <div className="relative w-full max-w-4xl max-h-[88vh] h-full sm:h-auto flex flex-col bg-zinc-950 border border-zinc-800 rounded-2xl shadow-2xl overflow-hidden text-zinc-100">
@@ -243,23 +338,23 @@ export const PolzaJsonModal: React.FC<PolzaJsonModalProps> = ({
         <div className="shrink-0 px-6 py-4 border-b border-zinc-800/80 bg-zinc-900/90 flex items-center justify-between z-10">
           <div className="flex items-center space-x-3">
             <div className="p-2 rounded-xl bg-gradient-to-br from-amber-500/20 to-orange-500/20 border border-amber-500/40 text-amber-400">
-              <Sparkles className="w-5 h-5 animate-pulse" />
+              <Sparkles className="w-5 h-5" />
             </div>
             <div>
               <h2 className="text-base font-bold text-zinc-100 flex items-center space-x-2">
-                <span>Polza AI — Генератор структурированных данных JSON</span>
+                <span>AI Генератор сущностей (OpenAI API)</span>
                 <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 uppercase font-mono">
-                  PRO
+                  JSON
                 </span>
               </h2>
               <p className="text-xs text-zinc-400">
-                Автоматическое создание лора, бестиария, НИП, квестов и кампаний с нейросетевым рассуждением
+                Облачные (OpenAI, OpenRouter) и локальные модели (Ollama, llama.cpp, LM Studio)
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition-colors"
+            className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -269,6 +364,72 @@ export const PolzaJsonModal: React.FC<PolzaJsonModalProps> = ({
         <div className="flex-1 overflow-y-auto p-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Left Column: Generator Controls */}
           <div className="lg:col-span-5 space-y-4">
+            {/* Universal Endpoint Bar */}
+            <AiEndpointConfigBar
+              baseUrl={baseUrl}
+              apiKey={customApiKey}
+              hasEnvKey={hasEnvKey}
+              hasSavedKey={hasSavedKey}
+              isLoadingModels={isLoadingModels}
+              modelsCount={models.length}
+              modelsSource={modelsSource}
+              modelsError={modelsError}
+              textModel={effectiveModelId}
+              onBaseUrlChange={setBaseUrl}
+              onApiKeyChange={setCustomApiKey}
+              onRefreshModels={refreshEndpointModels}
+            />
+
+            {/* Model Selection */}
+            <div className="space-y-1.5">
+              <label className="block text-xs font-semibold text-zinc-300 flex items-center justify-between">
+                <span className="flex items-center space-x-1.5">
+                  <Brain className="w-3.5 h-3.5 text-purple-400" />
+                  <span>Модель</span>
+                </span>
+                <span className="text-[10px] text-zinc-500 font-mono">/chat/completions</span>
+              </label>
+
+              <select
+                value={modelListHasSelected ? selectedModel : '__custom__'}
+                onChange={(e) => {
+                  if (e.target.value !== '__custom__') {
+                    handleModelSelectChange(e.target.value);
+                  }
+                }}
+                className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-xs text-zinc-100 focus:outline-hidden focus:border-amber-500"
+              >
+                {!modelListHasSelected && (
+                  <option value="__custom__">{selectedModel} (выбранная модель)</option>
+                )}
+                {models.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name || m.id}
+                    {m.provider ? ` — ${m.provider}` : ''}
+                  </option>
+                ))}
+              </select>
+
+              <input
+                type="text"
+                value={customModelInput}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setCustomModelInput(val);
+                  if (val.trim()) {
+                    polzaService.setStoredTextModel(val.trim());
+                  }
+                }}
+                placeholder="Или введите ID модели вручную (если не в списке)..."
+                className="w-full px-3 py-1.5 rounded-xl bg-zinc-950 border border-zinc-800 text-[11px] font-mono text-zinc-200 placeholder:text-zinc-600 focus:outline-hidden focus:border-amber-500"
+              />
+
+              <p className="text-[11px] text-zinc-400 leading-snug">
+                {models.find((m) => m.id === effectiveModelId)?.description ||
+                  'Поддерживаются OpenAI, OpenRouter, Ollama, llama.cpp и любые OpenAI-совместимые API.'}
+              </p>
+            </div>
+
             {/* Entity Selector */}
             <div>
               <label className="block text-xs font-semibold text-zinc-300 mb-1.5 flex items-center space-x-1.5">
@@ -293,8 +454,9 @@ export const PolzaJsonModal: React.FC<PolzaJsonModalProps> = ({
                   return (
                     <button
                       key={item.id}
+                      type="button"
                       onClick={() => setEntityType(item.id as PolzaEntityType)}
-                      className={`px-3 py-2 rounded-xl text-xs font-medium border flex items-center space-x-2 transition-all text-left ${
+                      className={`px-3 py-2 rounded-xl text-xs font-medium border flex items-center space-x-2 transition-all text-left cursor-pointer ${
                         isSelected
                           ? 'bg-amber-500/15 border-amber-500/50 text-amber-300 shadow-xs'
                           : 'bg-zinc-900/60 border-zinc-800 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
@@ -308,52 +470,6 @@ export const PolzaJsonModal: React.FC<PolzaJsonModalProps> = ({
               </div>
             </div>
 
-            {/* Model Selection */}
-            <div>
-              <label className="block text-xs font-semibold text-zinc-300 mb-1.5 flex items-center justify-between">
-                <span className="flex items-center space-x-1.5">
-                  <Brain className="w-3.5 h-3.5 text-purple-400" />
-                  <span>Модель Polza AI</span>
-                </span>
-                <span className="text-[10px] text-zinc-500 font-mono">Chat Completions</span>
-              </label>
-              <select
-                value={selectedModel}
-                onChange={(e) => setSelectedModel(e.target.value as PolzaTextModelId)}
-                className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-xs text-zinc-100 focus:outline-hidden focus:border-amber-500"
-              >
-                {models.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name} {m.isDefault ? ' (По умолчанию)' : ''} — {m.provider}
-                  </option>
-                ))}
-              </select>
-              <p className="text-[11px] text-zinc-400 mt-1 leading-snug">
-                {models.find((m) => m.id === selectedModel)?.description || 'DeepSeek R1 reasoning модель для баланса D&D.'}
-              </p>
-            </div>
-
-            {/* Custom API Key if required */}
-            {!hasEnvKey && (
-              <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 space-y-1.5">
-                <div className="flex items-center space-x-2 text-xs font-bold">
-                  <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
-                  <span>POLZA_AI_API_KEY не обнаружен</span>
-                </div>
-                <input
-                  type="password"
-                  placeholder="Вставьте ваш Polza AI API Ключ (polza_...)"
-                  value={customApiKey}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setCustomApiKey(val);
-                    polzaService.setStoredApiKey(val);
-                  }}
-                  className="w-full px-2.5 py-1.5 rounded-lg bg-zinc-950 border border-amber-500/40 text-xs text-zinc-100 placeholder:text-zinc-600 focus:outline-hidden"
-                />
-              </div>
-            )}
-
             {/* Entity-Specific Form Controls */}
             <div className="p-3.5 rounded-xl bg-zinc-900/50 border border-zinc-800/80 space-y-3">
               <h3 className="text-xs font-bold text-amber-400 uppercase tracking-wider flex items-center justify-between">
@@ -361,7 +477,6 @@ export const PolzaJsonModal: React.FC<PolzaJsonModalProps> = ({
                 <span className="text-[10px] font-normal text-zinc-500 capitalize">{entityType}</span>
               </h3>
 
-              {/* Monster Specific Controls */}
               {entityType === 'monster' && (
                 <div className="grid grid-cols-2 gap-2 text-xs">
                   <div>
@@ -402,7 +517,6 @@ export const PolzaJsonModal: React.FC<PolzaJsonModalProps> = ({
                 </div>
               )}
 
-              {/* NPC Specific Controls */}
               {entityType === 'npc' && (
                 <div className="grid grid-cols-2 gap-2 text-xs">
                   <div>
@@ -447,7 +561,6 @@ export const PolzaJsonModal: React.FC<PolzaJsonModalProps> = ({
                 </div>
               )}
 
-              {/* Location Controls */}
               {entityType === 'location' && (
                 <div className="space-y-2 text-xs">
                   <div>
@@ -473,7 +586,6 @@ export const PolzaJsonModal: React.FC<PolzaJsonModalProps> = ({
                 </div>
               )}
 
-              {/* Quest & Campaign Controls */}
               {(entityType === 'quest' || entityType === 'campaign') && (
                 <div className="grid grid-cols-2 gap-2 text-xs">
                   <div>
@@ -501,7 +613,6 @@ export const PolzaJsonModal: React.FC<PolzaJsonModalProps> = ({
                 </div>
               )}
 
-              {/* Main Custom Prompt Box */}
               <div>
                 <label className="text-[11px] text-zinc-400 block mb-1 font-semibold">
                   Пользовательский концепт / Конкретное пожелание (Промпт)
@@ -516,7 +627,6 @@ export const PolzaJsonModal: React.FC<PolzaJsonModalProps> = ({
               </div>
             </div>
 
-            {/* Options Checkbox */}
             <div className="flex items-center space-x-2 text-xs text-zinc-300">
               <input
                 type="checkbox"
@@ -530,11 +640,11 @@ export const PolzaJsonModal: React.FC<PolzaJsonModalProps> = ({
               </label>
             </div>
 
-            {/* Submit Button */}
             <button
+              type="button"
               onClick={handleGenerate}
               disabled={isGenerating}
-              className="w-full py-3 px-4 rounded-xl text-xs font-bold bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-zinc-950 flex items-center justify-center space-x-2 transition-all shadow-lg hover:shadow-amber-500/20 disabled:opacity-50"
+              className="w-full py-3 px-4 rounded-xl text-xs font-bold bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-zinc-950 flex items-center justify-center space-x-2 transition-all shadow-lg hover:shadow-amber-500/20 disabled:opacity-50 cursor-pointer"
             >
               {isGenerating ? (
                 <>
@@ -544,7 +654,7 @@ export const PolzaJsonModal: React.FC<PolzaJsonModalProps> = ({
               ) : (
                 <>
                   <Sparkles className="w-4 h-4 text-zinc-950" />
-                  <span>Сгенерировать в Polza AI</span>
+                  <span>Сгенерировать через AI</span>
                 </>
               )}
             </button>
@@ -569,7 +679,7 @@ export const PolzaJsonModal: React.FC<PolzaJsonModalProps> = ({
                 </div>
                 <h3 className="text-sm font-bold text-zinc-200">Готов к генерации игрового объекта</h3>
                 <p className="text-xs text-zinc-400 max-w-sm">
-                  Выберите тип объекта, задайте желаемые статы или концепт и нажмите «Сгенерировать в Polza AI». ИИ создаст валидный D&D 5e JSON.
+                  Укажите OpenAI-совместимый эндпоинт (облачный или локальный Ollama / llama.cpp), выберите модель из списка и нажмите «Сгенерировать через AI».
                 </p>
               </div>
             )}
@@ -581,9 +691,9 @@ export const PolzaJsonModal: React.FC<PolzaJsonModalProps> = ({
                   <Bot className="w-6 h-6 text-amber-400 absolute inset-0 m-auto animate-bounce" />
                 </div>
                 <div>
-                  <h4 className="text-sm font-bold text-zinc-100">Нейросеть проектирует объект...</h4>
+                  <h4 className="text-sm font-bold text-zinc-100">Модель проектирует объект...</h4>
                   <p className="text-xs text-zinc-400 mt-1">
-                    Модель {selectedModel} строит баланс, статблок и рассуждения.
+                    Модель <span className="font-mono text-amber-300">{effectiveModelId}</span> строит баланс, статблок и описание.
                   </p>
                 </div>
               </div>
@@ -591,7 +701,6 @@ export const PolzaJsonModal: React.FC<PolzaJsonModalProps> = ({
 
             {result && result.success && (
               <div className="flex-1 flex flex-col space-y-3">
-                {/* Result header with tabs */}
                 <div className="p-3.5 rounded-xl bg-zinc-900 border border-zinc-800 flex items-center justify-between">
                   <div className="flex items-center space-x-2">
                     <Check className="w-4 h-4 text-emerald-400" />
@@ -608,7 +717,7 @@ export const PolzaJsonModal: React.FC<PolzaJsonModalProps> = ({
                       <button
                         type="button"
                         onClick={() => setViewMode('card')}
-                        className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors ${
+                        className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
                           viewMode === 'card' ? 'bg-amber-500 text-zinc-950 shadow-xs' : 'text-zinc-400 hover:text-zinc-200'
                         }`}
                       >
@@ -617,7 +726,7 @@ export const PolzaJsonModal: React.FC<PolzaJsonModalProps> = ({
                       <button
                         type="button"
                         onClick={() => setViewMode('json')}
-                        className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors ${
+                        className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
                           viewMode === 'json' ? 'bg-amber-500 text-zinc-950 shadow-xs' : 'text-zinc-400 hover:text-zinc-200'
                         }`}
                       >
@@ -636,7 +745,6 @@ export const PolzaJsonModal: React.FC<PolzaJsonModalProps> = ({
                   </div>
                 </div>
 
-                {/* Reasoning Tab if available */}
                 {result.reasoning && (
                   <div className="rounded-xl border border-purple-500/30 bg-purple-950/20 overflow-hidden">
                     <button
@@ -646,7 +754,7 @@ export const PolzaJsonModal: React.FC<PolzaJsonModalProps> = ({
                     >
                       <span className="flex items-center space-x-2">
                         <Brain className="w-3.5 h-3.5 text-purple-400" />
-                        <span>Логика и Рассуждения нейросети (DeepSeek R1 Thinking)</span>
+                        <span>Логика и рассуждения модели (Reasoning)</span>
                       </span>
                       <span className="text-[10px] font-mono">{showReasoning ? 'Скрыть' : 'Показать'}</span>
                     </button>
@@ -658,7 +766,6 @@ export const PolzaJsonModal: React.FC<PolzaJsonModalProps> = ({
                   </div>
                 )}
 
-                {/* View Mode Content */}
                 {viewMode === 'card' && adaptedResult ? (
                   <div className="flex-1 rounded-2xl border border-amber-500/30 bg-gradient-to-b from-zinc-900/90 to-zinc-950 p-5 flex flex-col justify-between space-y-4">
                     <div className="space-y-3">
@@ -684,7 +791,6 @@ export const PolzaJsonModal: React.FC<PolzaJsonModalProps> = ({
                         {adaptedResult.summary}
                       </p>
 
-                      {/* Display Monster Stats if Monster */}
                       {adaptedResult.monsterTemplate && (
                         <div className="grid grid-cols-3 gap-2 text-center p-3 rounded-xl bg-rose-950/20 border border-rose-900/40">
                           <div>
@@ -703,7 +809,6 @@ export const PolzaJsonModal: React.FC<PolzaJsonModalProps> = ({
                       )}
                     </div>
 
-                    {/* Action Toast / Success confirmation */}
                     <div className="p-3 bg-emerald-500/10 border border-emerald-500/30 rounded-xl text-emerald-300 text-xs flex items-center justify-between">
                       <span className="font-semibold flex items-center space-x-1.5">
                         <Check className="w-4 h-4 text-emerald-400 shrink-0" />
@@ -726,7 +831,6 @@ export const PolzaJsonModal: React.FC<PolzaJsonModalProps> = ({
                   </div>
                 )}
 
-                {/* Paired Image Prompt Info */}
                 {result.imagePrompt && (
                   <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-between text-xs text-amber-300">
                     <div className="flex items-center space-x-2 truncate mr-2">
@@ -744,7 +848,7 @@ export const PolzaJsonModal: React.FC<PolzaJsonModalProps> = ({
         <div className="shrink-0 px-6 py-3 border-t border-zinc-800 bg-zinc-900/90 flex items-center justify-between text-xs text-zinc-400 z-10">
           <div className="flex items-center space-x-2">
             <Terminal className="w-3.5 h-3.5 text-amber-400" />
-            <span>Polza AI Backend API • Chat Completions JSON Format</span>
+            <span>OpenAI Compatible API • Chat Completions JSON</span>
           </div>
           <button
             type="button"

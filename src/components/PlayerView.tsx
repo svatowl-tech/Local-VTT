@@ -14,6 +14,7 @@ import { PlayerInitiative4SideHUD } from './PlayerInitiative4SideHUD';
 import { PlayerSceneTransitionOverlay } from './PlayerSceneTransitionOverlay';
 import { tauriWindowManager } from '../services/tauriWindowManager';
 import { wsSyncClient, WsConnectionStatus } from '../services/wsSyncClient';
+import { audioEngine } from '../services/audioEngine';
 import {
   getLayerZIndex,
   getLayerOpacity,
@@ -45,10 +46,13 @@ export const PlayerView: React.FC<Props> = memo(({ session }) => {
     });
     const unsubWs = wsSyncClient.subscribeStatus((snap) => {
       setWsStatus(snap.status);
+      // When controlled solely from a phone remote (no desktop Master open), PlayerView acts as host speaker
+      audioEngine.setHostAudioReceiver(snap.presence.masterCount === 0);
     });
     return () => {
       unsubscribe();
       unsubWs();
+      audioEngine.setHostAudioReceiver(false);
       if (hideControlsTimerRef.current) clearTimeout(hideControlsTimerRef.current);
     };
   }, []);

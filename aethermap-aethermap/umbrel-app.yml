@@ -16,10 +16,10 @@ description: >-
   - Все загружаемые карты, видеокарты, аудио, токены, Хранилище карт и
     состояния сессий хранятся на диске вашего сервера Umbrel OS.
 developer: "AetherMap"
-website: "https://github.com/OWNER/REPO"
+website: "https://github.com/svatowl-tech/Local-VTT"
 dependencies: []
-repo: "https://github.com/OWNER/REPO"
-support: "https://github.com/OWNER/REPO/issues"
+repo: "https://github.com/svatowl-tech/Local-VTT"
+support: "https://github.com/svatowl-tech/Local-VTT/issues"
 port: 3000
 gallery: []
 path: ""
