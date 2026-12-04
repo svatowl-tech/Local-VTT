@@ -170,7 +170,9 @@ function generateAllIcons() {
   console.log('Generated all Tauri icon PNGs in src-tauri/icons/');
 
   const tauriConfPath = path.join(rootDir, 'src-tauri', 'tauri.conf.json');
-  if (fs.existsSync(tauriConfPath)) {
+  if (process.env.SKIP_TAURI_ICONS === 'true') {
+    console.log('SKIP_TAURI_ICONS=true detected. Skipping Tauri CLI icon step.');
+  } else if (fs.existsSync(tauriConfPath)) {
     try {
       console.log('Running tauri icon CLI...');
       try {

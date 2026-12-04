@@ -1,4 +1,6 @@
 import express from 'express';
+import http from 'http';
+import fs from 'fs';
 import { exec } from 'child_process';
 import { promisify } from 'util';
 const execAsync = promisify(exec);
@@ -6,13 +8,14 @@ const execAsync = promisify(exec);
 import compression from 'compression';
 import path from 'path';
 import multer from 'multer';
-import { createServer as createViteServer } from 'vite';
 import { parseUploadedMedia, getMediaBuffer } from './server/mediaEngine';
 import { calculateCameraViewport, setCameraAspectRatio } from './server/cameraEngine';
 import { addFogBrushPoint, resetFogOfWar } from './server/fogEngine';
 import { computeStateChecksum, generateSessionToken, verifySessionToken } from './server/cryptoEngine';
 import { RUST_ARCHITECTURE_FILES } from './server/rustArchExporter';
 import {
+  initSyncStateFromDisk,
+  flushPersistenceToDisk,
   getSessionState,
   updateSessionState,
   updateCameraState,
@@ -56,15 +59,26 @@ import { generateEquipment } from './server/equipmentGeneratorEngine';
 import { generateMagicItem } from './server/magicItemsEngine';
 import { polzaEngine, POLZA_AVAILABLE_MODELS } from './server/polzaEngine';
 import { polzaJsonEngine, POLZA_TEXT_MODELS } from './server/polzaJsonEngine';
+import {
+  getDataRootDir,
+  resolveInsideDir,
+  resolveFileInsideDir,
+  sanitizeFileName,
+  sanitizePathSegment,
+} from './server/dataDirConfig';
+import { getVaultState, saveVaultState } from './server/vaultEngine';
+import { initWsSyncServer, broadcastWsEvent, closeWsSyncServer } from './server/wsSyncServer';
 
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 100 * 1024 * 1024 }, // 100MB max file size for high-res video maps
+  limits: { fileSize: 150 * 1024 * 1024 }, // 150MB max file size for high-res video maps & audio
 });
 
 async function startServer() {
+  initSyncStateFromDisk();
+
   const app = express();
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT) || 3000;
 
   app.use(compression());
   app.use(express.json({ limit: '50mb' }));
@@ -249,6 +263,12 @@ async function startServer() {
   // Update Full Session
   app.post('/api/session/update', (req, res) => {
     const updated = updateSessionState(req.body);
+    broadcastWsEvent({
+      type: 'SESSION_PATCH',
+      patch: req.body,
+      session: updated,
+      updatedAt: updated.updatedAt,
+    });
     res.json({ success: true, session: updated });
   });
 
@@ -264,7 +284,12 @@ async function startServer() {
     const { aspectRatio } = req.body;
     const session = getSessionState();
     const newCamera = setCameraAspectRatio(session.camera, parseFloat(aspectRatio));
-    updateCameraState(newCamera);
+    const updated = updateCameraState(newCamera);
+    broadcastWsEvent({
+      type: 'CAMERA_UPDATE',
+      camera: updated.camera,
+      updatedAt: updated.updatedAt,
+    });
     res.json({ success: true, camera: newCamera });
   });
 
@@ -273,7 +298,12 @@ async function startServer() {
     const { point } = req.body;
     const session = getSessionState();
     const updatedFog = addFogBrushPoint(session.fog, point);
-    updateFogState(updatedFog);
+    const updated = updateFogState(updatedFog);
+    broadcastWsEvent({
+      type: 'SESSION_PATCH',
+      patch: { fog: updated.fog },
+      updatedAt: updated.updatedAt,
+    });
     res.json({ success: true, fog: updatedFog });
   });
 
@@ -282,25 +312,45 @@ async function startServer() {
     const session = getSessionState();
     const updatedFog = resetFogOfWar(session.fog, fillWithFog !== false);
     if (opacity !== undefined) updatedFog.opacity = opacity;
-    updateFogState(updatedFog);
+    const updated = updateFogState(updatedFog);
+    broadcastWsEvent({
+      type: 'SESSION_PATCH',
+      patch: { fog: updated.fog },
+      updatedAt: updated.updatedAt,
+    });
     res.json({ success: true, fog: updatedFog });
   });
 
   // Grid Configuration Update
   app.post('/api/grid/update', (req, res) => {
     const updated = updateGridState(req.body);
+    broadcastWsEvent({
+      type: 'SESSION_PATCH',
+      patch: { grid: updated.grid },
+      updatedAt: updated.updatedAt,
+    });
     res.json({ success: true, grid: updated.grid });
   });
 
   // Player Screen Blackout / Master Preparation Screen Curtain
   app.post('/api/blackout/update', (req, res) => {
     const updated = updatePlayerBlackoutState(req.body);
+    broadcastWsEvent({
+      type: 'BLACKOUT_UPDATE',
+      playerBlackout: updated.playerBlackout,
+      updatedAt: updated.updatedAt,
+    });
     res.json({ success: true, playerBlackout: updated.playerBlackout });
   });
 
   // Tabletop Layers Configuration
   app.post('/api/layers/update', (req, res) => {
     const updated = updateLayersConfigState(req.body);
+    broadcastWsEvent({
+      type: 'SESSION_PATCH',
+      patch: { layersConfig: updated.layersConfig },
+      updatedAt: updated.updatedAt,
+    });
     res.json({ success: true, layersConfig: updated.layersConfig });
   });
 
@@ -312,6 +362,11 @@ async function startServer() {
 
   app.post('/api/initiative/update', (req, res) => {
     const updated = updateInitiativeState(req.body);
+    broadcastWsEvent({
+      type: 'INITIATIVE_UPDATE',
+      payload: updated,
+      timestamp: Date.now(),
+    });
     res.json({ success: true, ...updated });
   });
 
@@ -325,6 +380,11 @@ async function startServer() {
         points: simplifiedPoints,
       };
       const updated = addDrawingStroke(stroke);
+      broadcastWsEvent({
+        type: 'SESSION_PATCH',
+        patch: { drawings: updated.drawings },
+        updatedAt: updated.updatedAt,
+      });
       res.json({ success: true, drawings: updated.drawings });
     } else {
       res.status(400).json({ error: 'Invalid stroke format' });
@@ -333,6 +393,11 @@ async function startServer() {
 
   app.post('/api/drawings/clear', (req, res) => {
     const updated = clearDrawings();
+    broadcastWsEvent({
+      type: 'SESSION_PATCH',
+      patch: { drawings: updated.drawings },
+      updatedAt: updated.updatedAt,
+    });
     res.json({ success: true, drawings: updated.drawings });
   });
 
@@ -351,6 +416,11 @@ async function startServer() {
     };
 
     const updated = addSpellTemplate(template);
+    broadcastWsEvent({
+      type: 'SESSION_PATCH',
+      patch: { spellTemplates: updated.spellTemplates },
+      updatedAt: updated.updatedAt,
+    });
     res.json({ success: true, spellTemplates: updated.spellTemplates, template, metrics });
   });
 
@@ -361,12 +431,22 @@ async function startServer() {
       return;
     }
     const updated = updateSpellTemplate(id, partial);
+    broadcastWsEvent({
+      type: 'SESSION_PATCH',
+      patch: { spellTemplates: updated.spellTemplates },
+      updatedAt: updated.updatedAt,
+    });
     res.json({ success: true, spellTemplates: updated.spellTemplates });
   });
 
   app.post('/api/spells/remove', (req, res) => {
     const { id } = req.body;
     const updated = removeSpellTemplate(id);
+    broadcastWsEvent({
+      type: 'SESSION_PATCH',
+      patch: { spellTemplates: updated.spellTemplates },
+      updatedAt: updated.updatedAt,
+    });
     res.json({ success: true, spellTemplates: updated.spellTemplates });
   });
 
@@ -399,12 +479,22 @@ async function startServer() {
       createdAt: Date.now(),
     };
     const updated = addAnimatedEffect(effect);
+    broadcastWsEvent({
+      type: 'SESSION_PATCH',
+      patch: { animatedEffects: updated.animatedEffects },
+      updatedAt: updated.updatedAt,
+    });
     res.json({ success: true, animatedEffects: updated.animatedEffects, effect });
   });
 
   app.post('/api/effects/remove', (req, res) => {
     const { id } = req.body;
     const updated = removeAnimatedEffect(id);
+    broadcastWsEvent({
+      type: 'SESSION_PATCH',
+      patch: { animatedEffects: updated.animatedEffects },
+      updatedAt: updated.updatedAt,
+    });
     res.json({ success: true, animatedEffects: updated.animatedEffects });
   });
 
@@ -412,6 +502,11 @@ async function startServer() {
   app.post('/api/laser/point', (req, res) => {
     const { laser } = req.body;
     const updated = updateLaserPointer(laser);
+    broadcastWsEvent({
+      type: 'LASER_POINT',
+      laser: updated.laserPointer,
+      timestamp: Date.now(),
+    });
     res.json({ success: true, laserPointer: updated.laserPointer });
   });
 
@@ -494,7 +589,7 @@ async function startServer() {
     }
   });
 
-  // Media Parsing & Upload Endpoint (Heavy file parsing & SHA256 checksum)
+  // Media Parsing & Upload Endpoint (Saves persistently to DATA_DIR/maps/<category>/)
   app.post('/api/map/parse', upload.single('mapFile'), (req, res) => {
     try {
       if (!req.file) {
@@ -502,15 +597,106 @@ async function startServer() {
         return;
       }
 
+      const category = typeof req.body?.category === 'string' ? req.body.category : undefined;
+      const rawSection = typeof req.body?.section === 'string' ? req.body.section : 'maps';
+      const allowedSections = new Set(['maps', 'props', 'music', 'sfx', 'effects', 'data']);
+      const section = (allowedSections.has(rawSection) ? rawSection : 'maps') as
+        | 'maps'
+        | 'props'
+        | 'music'
+        | 'sfx'
+        | 'effects'
+        | 'data';
+
       const parsed = parseUploadedMedia(
         req.file.buffer,
         req.file.originalname,
-        req.file.mimetype
+        req.file.mimetype,
+        category,
+        section
       );
+
+      broadcastWsEvent({
+        type: 'ASSETS_UPDATED',
+        section,
+        category: category || 'Custom',
+        timestamp: Date.now(),
+      });
 
       res.json({ success: true, parsedMedia: parsed });
     } catch (err: any) {
       res.status(500).json({ error: err.message || 'Failed to parse media file' });
+    }
+  });
+
+  // Generic Persistent Media/Asset Upload Endpoint (props, music, sfx, effects, blackout, maps)
+  app.post('/api/assets/upload', upload.single('file'), (req, res) => {
+    try {
+      if (!req.file) {
+        res.status(400).json({ success: false, error: 'No file provided' });
+        return;
+      }
+
+      const rawSection = typeof req.body?.section === 'string' ? req.body.section : 'maps';
+      const allowedSections = new Set(['maps', 'props', 'music', 'sfx', 'effects', 'data']);
+      const section = (allowedSections.has(rawSection) ? rawSection : 'maps') as
+        | 'maps'
+        | 'props'
+        | 'music'
+        | 'sfx'
+        | 'effects'
+        | 'data';
+      const category = typeof req.body?.category === 'string' ? req.body.category : 'Custom';
+
+      const saved = assetDirectoryEngine.saveUploadedAsset(
+        section,
+        category,
+        req.file.originalname,
+        req.file.buffer
+      );
+
+      broadcastWsEvent({
+        type: 'ASSETS_UPDATED',
+        section,
+        category: saved.category,
+        timestamp: Date.now(),
+      });
+
+      res.json({
+        success: true,
+        url: saved.url,
+        category: saved.category,
+        filename: saved.filename,
+        relativePath: saved.relativePath,
+        fileSize: req.file.size,
+        mimeType: req.file.mimetype,
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || 'Failed to upload asset' });
+    }
+  });
+
+  // Persistent Map Vault State Endpoints
+  app.get('/api/vault', (req, res) => {
+    try {
+      const vault = getVaultState();
+      res.json({ success: true, ...vault });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || 'Failed to read Vault state' });
+    }
+  });
+
+  app.post('/api/vault', (req, res) => {
+    try {
+      const { items, categories } = req.body || {};
+      const saved = saveVaultState({ items, categories });
+      broadcastWsEvent({
+        type: 'VAULT_UPDATED',
+        timestamp: saved.updatedAt,
+      });
+      res.json({ success: true, ...saved });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || 'Failed to save Vault state' });
     }
   });
 
@@ -527,9 +713,16 @@ async function startServer() {
       updatedMaps = session.maps.map((m) => (m.id === newMap.id ? newMap : m));
     }
 
-    updateSessionState({
+    const updated = updateSessionState({
       maps: updatedMaps,
       activeMapId: newMap.id,
+    });
+
+    broadcastWsEvent({
+      type: 'SESSION_PATCH',
+      patch: { maps: updatedMaps, activeMapId: newMap.id },
+      session: updated,
+      updatedAt: updated.updatedAt,
     });
 
     res.json({ success: true, maps: updatedMaps });
@@ -540,10 +733,18 @@ async function startServer() {
     const { mapId } = req.body;
     const session = getSessionState();
     const updatedMaps = session.maps.filter((m) => m.id !== mapId);
+    const nextActiveId = session.activeMapId === mapId ? (updatedMaps[0]?.id || null) : session.activeMapId;
     
-    updateSessionState({
+    const updated = updateSessionState({
       maps: updatedMaps,
-      activeMapId: session.activeMapId === mapId ? (updatedMaps[0]?.id || null) : session.activeMapId,
+      activeMapId: nextActiveId,
+    });
+
+    broadcastWsEvent({
+      type: 'SESSION_PATCH',
+      patch: { maps: updatedMaps, activeMapId: nextActiveId },
+      session: updated,
+      updatedAt: updated.updatedAt,
     });
 
     res.json({ success: true, maps: updatedMaps });
@@ -1009,88 +1210,68 @@ async function startServer() {
   
   app.post('/api/fs/write', (req, res) => {
     try {
-      const { rootPath, subPath, fileName, data } = req.body;
-      if (!subPath || !fileName || !data) {
+      const { subPath, fileName, data } = req.body;
+      if (!subPath || !fileName || data === undefined) {
         res.status(400).json({ error: 'Missing subPath, fileName, or data' });
         return;
       }
-      
-      const fs = require('fs');
-      const path = require('path');
-      
-      // Default to process.cwd()/assets if rootPath is not provided or not absolute
-      let basePath = path.join(process.cwd(), 'assets');
-      if (rootPath && path.isAbsolute(rootPath)) {
-        basePath = rootPath;
-      }
 
-      let currentDir = basePath;
-      if (Array.isArray(subPath)) {
-        for (const folder of subPath) {
-          currentDir = path.join(currentDir, folder);
-        }
-      } else {
-        currentDir = path.join(currentDir, subPath);
-      }
-      
-      if (!fs.existsSync(currentDir)) {
-        fs.mkdirSync(currentDir, { recursive: true });
-      }
-      
-      const filePath = path.join(currentDir, fileName);
-      const resolvedFilePath = path.resolve(filePath);
-      const resolvedBasePath = path.resolve(basePath);
-      if (!resolvedFilePath.startsWith(resolvedBasePath)) {
+      const dataRoot = getDataRootDir();
+      const rawSegments = Array.isArray(subPath) ? subPath.map(String) : String(subPath).split(/[\\/]+/).filter(Boolean);
+      const safeSegments = rawSegments.map((s) => sanitizePathSegment(s, 'default'));
+      const targetDir = resolveInsideDir(dataRoot, ...safeSegments);
+      if (!targetDir) {
         res.status(403).json({ error: 'Access denied: Path traversal outside base folder is forbidden' });
         return;
       }
 
-      fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf-8');
-      
-      res.json({ success: true, filePath });
+      const safeFile = sanitizeFileName(String(fileName), 'data').full;
+      const targetFilePath = resolveFileInsideDir(targetDir, safeFile);
+      if (!targetFilePath) {
+        res.status(403).json({ error: 'Access denied: Invalid target file path' });
+        return;
+      }
+
+      if (!fs.existsSync(targetDir)) {
+        fs.mkdirSync(targetDir, { recursive: true });
+      }
+
+      fs.writeFileSync(targetFilePath, JSON.stringify(data, null, 2), 'utf-8');
+
+      res.json({ success: true, filePath: targetFilePath });
     } catch (err: any) {
       res.status(500).json({ error: err.message || 'Failed to write file' });
     }
   });
 
-  
   app.post('/api/fs/delete', (req, res) => {
     try {
-      const { rootPath, subPath, fileName } = req.body;
+      const { subPath, fileName } = req.body;
       if (!subPath || !fileName) {
         res.status(400).json({ error: 'Missing subPath or fileName' });
         return;
       }
-      
-      const fs = require('fs');
-      const path = require('path');
-      
-      let basePath = path.join(process.cwd(), 'assets');
-      if (rootPath && path.isAbsolute(rootPath)) {
-        basePath = rootPath;
-      }
 
-      let currentDir = basePath;
-      if (Array.isArray(subPath)) {
-        for (const folder of subPath) {
-          currentDir = path.join(currentDir, folder);
-        }
-      } else {
-        currentDir = path.join(currentDir, subPath);
-      }
-      
-      const filePath = path.join(currentDir, fileName);
-      const resolvedFilePath = path.resolve(filePath);
-      const resolvedBasePath = path.resolve(basePath);
-      if (!resolvedFilePath.startsWith(resolvedBasePath)) {
+      const dataRoot = getDataRootDir();
+      const rawSegments = Array.isArray(subPath) ? subPath.map(String) : String(subPath).split(/[\\/]+/).filter(Boolean);
+      const safeSegments = rawSegments.map((s) => sanitizePathSegment(s, 'default'));
+      const targetDir = resolveInsideDir(dataRoot, ...safeSegments);
+      if (!targetDir) {
         res.status(403).json({ error: 'Access denied: Path traversal outside base folder is forbidden' });
         return;
       }
 
-      if (fs.existsSync(filePath)) {
-        fs.unlinkSync(filePath);
+      const safeFile = sanitizeFileName(String(fileName), 'data').full;
+      const targetFilePath = resolveFileInsideDir(targetDir, safeFile);
+      if (!targetFilePath) {
+        res.status(403).json({ error: 'Access denied: Invalid target file path' });
+        return;
       }
-      
+
+      if (fs.existsSync(targetFilePath) && fs.statSync(targetFilePath).isFile()) {
+        fs.unlinkSync(targetFilePath);
+      }
+
       res.json({ success: true });
     } catch (err: any) {
       res.status(500).json({ error: err.message || 'Failed to delete file' });
@@ -1135,17 +1316,15 @@ async function startServer() {
       return;
     }
 
-    const fs = require('fs');
     const systemsRoot = systemDirectoryEngine.getSystemsRoot();
-    const safePath = path.normalize(path.join(systemsRoot, assetPath));
+    const safePath = resolveFileInsideDir(systemsRoot, assetPath);
 
-    // Ensure safe path is within systemsRoot to prevent traversal attacks
-    if (!safePath.startsWith(systemsRoot)) {
+    if (!safePath) {
       res.status(403).send('Access Denied (Path traversal rejected)');
       return;
     }
 
-    if (!fs.existsSync(safePath)) {
+    if (!fs.existsSync(safePath) || !fs.statSync(safePath).isFile()) {
       res.status(404).send('System asset file not found');
       return;
     }
@@ -1369,6 +1548,7 @@ async function startServer() {
 
   // --- VITE MIDDLEWARE SETUP ---
   if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
@@ -1382,8 +1562,24 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`⚡ AetherMap Server & Rust Simulator running on http://0.0.0.0:${PORT}`);
+  const httpServer = http.createServer(app);
+  initWsSyncServer(httpServer);
+
+  const shutdown = (signal: string) => {
+    console.log(`\n[AetherMap] Received ${signal}, flushing state to disk...`);
+    flushPersistenceToDisk();
+    closeWsSyncServer();
+    httpServer.close(() => {
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(0), 2500).unref();
+  };
+
+  process.on('SIGINT', () => shutdown('SIGINT'));
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
+    console.log(`⚡ AetherMap Server & WebSocket Sync running on http://0.0.0.0:${PORT} (data: ${getDataRootDir()})`);
   });
 }
 

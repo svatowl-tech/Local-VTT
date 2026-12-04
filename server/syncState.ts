@@ -1,3 +1,5 @@
+import fs from 'fs';
+import path from 'path';
 import { DEFAULT_MAP_LIBRARY } from './mediaEngine';
 import {
   TabletopSessionState,
@@ -6,9 +8,72 @@ import {
   InitiativeEncounterState,
 } from './types';
 import { generateSessionToken } from './cryptoEngine';
+import { getDataSubDir, writeJsonAtomic } from './dataDirConfig';
 
 const INITIAL_SESSION_ID = 'session-default-master';
 const tokenInfo = generateSessionToken(INITIAL_SESSION_ID);
+
+const ACTIVE_SESSION_FILENAME = 'active_session.json';
+const ACTIVE_INITIATIVE_FILENAME = 'initiative_state.json';
+
+let sessionPersistTimer: ReturnType<typeof setTimeout> | null = null;
+let initiativePersistTimer: ReturnType<typeof setTimeout> | null = null;
+let isHydratedFromDisk = false;
+
+function getSessionsDir(): string {
+  return getDataSubDir('data', 'Sessions');
+}
+
+function persistSessionSync(): void {
+  try {
+    const filePath = path.join(getSessionsDir(), ACTIVE_SESSION_FILENAME);
+    writeJsonAtomic(filePath, currentSessionState);
+  } catch (err) {
+    console.warn('[SyncState] Failed to persist active session:', err);
+  }
+}
+
+function persistInitiativeSync(): void {
+  try {
+    const filePath = path.join(getSessionsDir(), ACTIVE_INITIATIVE_FILENAME);
+    writeJsonAtomic(filePath, currentInitiativeState);
+  } catch (err) {
+    console.warn('[SyncState] Failed to persist initiative state:', err);
+  }
+}
+
+function schedulePersistSession(): void {
+  if (sessionPersistTimer) {
+    clearTimeout(sessionPersistTimer);
+  }
+  sessionPersistTimer = setTimeout(() => {
+    sessionPersistTimer = null;
+    persistSessionSync();
+  }, 350);
+}
+
+function schedulePersistInitiative(): void {
+  if (initiativePersistTimer) {
+    clearTimeout(initiativePersistTimer);
+  }
+  initiativePersistTimer = setTimeout(() => {
+    initiativePersistTimer = null;
+    persistInitiativeSync();
+  }, 250);
+}
+
+export function flushPersistenceToDisk(): void {
+  if (sessionPersistTimer) {
+    clearTimeout(sessionPersistTimer);
+    sessionPersistTimer = null;
+  }
+  if (initiativePersistTimer) {
+    clearTimeout(initiativePersistTimer);
+    initiativePersistTimer = null;
+  }
+  persistSessionSync();
+  persistInitiativeSync();
+}
 
 export const DEFAULT_LAYERS_CONFIG = {
   layers: [
@@ -150,6 +215,53 @@ export let currentInitiativeState: FullInitiativeServerState = {
   },
 };
 
+export function initSyncStateFromDisk(): void {
+  if (isHydratedFromDisk) return;
+  isHydratedFromDisk = true;
+
+  try {
+    const sessionsDir = getSessionsDir();
+    const sessionPath = path.join(sessionsDir, ACTIVE_SESSION_FILENAME);
+    if (fs.existsSync(sessionPath)) {
+      const raw = fs.readFileSync(sessionPath, 'utf-8');
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && Array.isArray(parsed.maps)) {
+        currentSessionState = {
+          ...currentSessionState,
+          ...parsed,
+          camera: { ...currentSessionState.camera, ...(parsed.camera || {}) },
+          fog: { ...currentSessionState.fog, ...(parsed.fog || {}) },
+          grid: { ...currentSessionState.grid, ...(parsed.grid || {}) },
+          playerBlackout: { ...currentSessionState.playerBlackout, ...(parsed.playerBlackout || {}) },
+          layersConfig: parsed.layersConfig || currentSessionState.layersConfig,
+          laserPointer: null,
+        };
+      }
+    }
+
+    const initiativePath = path.join(sessionsDir, ACTIVE_INITIATIVE_FILENAME);
+    if (fs.existsSync(initiativePath)) {
+      const rawInit = fs.readFileSync(initiativePath, 'utf-8');
+      const parsedInit = JSON.parse(rawInit);
+      if (parsedInit && typeof parsedInit === 'object' && parsedInit.encounter) {
+        currentInitiativeState = {
+          ...currentInitiativeState,
+          ...parsedInit,
+          encounter: {
+            ...currentInitiativeState.encounter,
+            ...parsedInit.encounter,
+          },
+        };
+        currentSessionState.initiative = currentInitiativeState.encounter;
+      }
+    }
+  } catch (err) {
+    console.warn('[SyncState] Failed to hydrate state from disk, using defaults:', err);
+  }
+}
+
+initSyncStateFromDisk();
+
 export function getInitiativeState(): FullInitiativeServerState {
   return currentInitiativeState;
 }
@@ -174,8 +286,10 @@ export function updateInitiativeState(payload: Partial<FullInitiativeServerState
       initiative: currentInitiativeState.encounter,
       updatedAt: Date.now(),
     };
+    schedulePersistSession();
   }
 
+  schedulePersistInitiative();
   return currentInitiativeState;
 }
 
@@ -212,6 +326,7 @@ export function updateSessionState(partial: Partial<TabletopSessionState>): Tabl
     updatedAt: Date.now(),
   };
   syncActiveTabOnServer();
+  schedulePersistSession();
   return currentSessionState;
 }
 
@@ -222,6 +337,7 @@ export function addDrawingStroke(stroke: TabletopSessionState['drawings'][0]): T
     updatedAt: Date.now(),
   };
   syncActiveTabOnServer();
+  schedulePersistSession();
   return currentSessionState;
 }
 
@@ -232,6 +348,7 @@ export function clearDrawings(): TabletopSessionState {
     updatedAt: Date.now(),
   };
   syncActiveTabOnServer();
+  schedulePersistSession();
   return currentSessionState;
 }
 
@@ -242,6 +359,7 @@ export function addSpellTemplate(template: TabletopSessionState['spellTemplates'
     updatedAt: Date.now(),
   };
   syncActiveTabOnServer();
+  schedulePersistSession();
   return currentSessionState;
 }
 
@@ -257,6 +375,7 @@ export function updateSpellTemplate(
     updatedAt: Date.now(),
   };
   syncActiveTabOnServer();
+  schedulePersistSession();
   return currentSessionState;
 }
 
@@ -267,6 +386,7 @@ export function removeSpellTemplate(id: string): TabletopSessionState {
     updatedAt: Date.now(),
   };
   syncActiveTabOnServer();
+  schedulePersistSession();
   return currentSessionState;
 }
 
@@ -277,6 +397,7 @@ export function addAnimatedEffect(effect: TabletopSessionState['animatedEffects'
     updatedAt: Date.now(),
   };
   syncActiveTabOnServer();
+  schedulePersistSession();
   return currentSessionState;
 }
 
@@ -287,6 +408,7 @@ export function removeAnimatedEffect(id: string): TabletopSessionState {
     updatedAt: Date.now(),
   };
   syncActiveTabOnServer();
+  schedulePersistSession();
   return currentSessionState;
 }
 
@@ -296,7 +418,6 @@ export function updateLaserPointer(laser: TabletopSessionState['laserPointer']):
     laserPointer: laser,
     updatedAt: Date.now(),
   };
-  syncActiveTabOnServer();
   return currentSessionState;
 }
 
@@ -310,6 +431,7 @@ export function updateCameraState(cameraPartial: Partial<TabletopSessionState['c
     updatedAt: Date.now(),
   };
   syncActiveTabOnServer();
+  schedulePersistSession();
   return currentSessionState;
 }
 
@@ -323,6 +445,7 @@ export function updateFogState(fogPartial: Partial<TabletopSessionState['fog']>)
     updatedAt: Date.now(),
   };
   syncActiveTabOnServer();
+  schedulePersistSession();
   return currentSessionState;
 }
 
@@ -336,6 +459,7 @@ export function updateGridState(gridPartial: Partial<TabletopSessionState['grid'
     updatedAt: Date.now(),
   };
   syncActiveTabOnServer();
+  schedulePersistSession();
   return currentSessionState;
 }
 
@@ -354,6 +478,7 @@ export function updatePlayerBlackoutState(blackoutPartial: Partial<TabletopSessi
     updatedAt: Date.now(),
   };
   syncActiveTabOnServer();
+  schedulePersistSession();
   return currentSessionState;
 }
 
@@ -367,5 +492,6 @@ export function updateLayersConfigState(layersPartial: Partial<TabletopSessionSt
     updatedAt: Date.now(),
   };
   syncActiveTabOnServer();
+  schedulePersistSession();
   return currentSessionState;
 }

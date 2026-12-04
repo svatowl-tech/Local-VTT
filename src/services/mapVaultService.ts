@@ -1,6 +1,8 @@
 import { writeDataToContentFolder } from './universalSyncManager';
 import { MapVaultItem, WorkspaceTab, MapItem, MapVaultStats } from '../types';
 import { BUILTIN_VAULT_PRESETS } from './mapVaultPresets';
+import { fetchVaultStateServer, saveVaultStateServer } from './apiClient';
+import { wsSyncClient } from './wsSyncClient';
 
 const STORAGE_VAULT_KEY = 'aethermap_map_vault_items_v1';
 const STORAGE_CATEGORIES_KEY = 'aethermap_vault_categories_v1';
@@ -28,6 +30,12 @@ class MapVaultService {
     this.init();
   }
 
+  private mergeWithBuiltins(userOrServerItems: MapVaultItem[]): MapVaultItem[] {
+    const ids = new Set(userOrServerItems.map((i) => i.id));
+    const nonDuplicatePresets = BUILTIN_VAULT_PRESETS.filter((p) => !ids.has(p.id));
+    return [...userOrServerItems, ...nonDuplicatePresets];
+  }
+
   private init() {
     try {
       if (typeof window !== 'undefined' && window.localStorage) {
@@ -37,11 +45,7 @@ class MapVaultService {
           userItems = JSON.parse(raw);
         }
 
-        // Merge builtin presets with user custom saved maps
-        const userMapIds = new Set(userItems.map((i) => i.id));
-        const nonDuplicatePresets = BUILTIN_VAULT_PRESETS.filter((p) => !userMapIds.has(p.id));
-
-        this.items = [...userItems, ...nonDuplicatePresets];
+        this.items = this.mergeWithBuiltins(userItems);
 
         const savedCats = localStorage.getItem(STORAGE_CATEGORIES_KEY);
         if (savedCats) {
@@ -58,20 +62,56 @@ class MapVaultService {
       this.items = [...BUILTIN_VAULT_PRESETS];
     }
     this.isLoaded = true;
+
+    if (typeof window !== 'undefined') {
+      this.syncFromServer().catch(() => {});
+      wsSyncClient.subscribeEvents((ev) => {
+        if (ev.type === 'VAULT_UPDATED') {
+          this.syncFromServer().catch(() => {});
+        }
+      });
+    }
   }
 
-    private persist() {
+  public async syncFromServer(): Promise<void> {
+    const serverVault = await fetchVaultStateServer();
+    if (!serverVault) return;
+
+    if (serverVault.items.length > 0) {
+      this.items = this.mergeWithBuiltins(serverVault.items as MapVaultItem[]);
+      if (typeof window !== 'undefined' && window.localStorage) {
+        try {
+          localStorage.setItem(STORAGE_VAULT_KEY, JSON.stringify(this.items));
+        } catch {
+          // ignore quota error
+        }
+      }
+    }
+    if (serverVault.categories.length > 0) {
+      this.categories = Array.from(new Set([...DEFAULT_VAULT_CATEGORIES, ...serverVault.categories]));
+      if (typeof window !== 'undefined' && window.localStorage) {
+        try {
+          localStorage.setItem(STORAGE_CATEGORIES_KEY, JSON.stringify(this.categories));
+        } catch {
+          // ignore
+        }
+      }
+    }
+    this.notify();
+  }
+
+  private persist() {
     try {
       if (typeof window !== 'undefined' && window.localStorage) {
-        // Persist all user items (and overridden presets)
         localStorage.setItem(STORAGE_VAULT_KEY, JSON.stringify(this.items));
         localStorage.setItem(STORAGE_CATEGORIES_KEY, JSON.stringify(this.categories));
       }
-      
-      // Also persist universally to the content folder
+
+      saveVaultStateServer(this.items, this.categories).catch(() => {});
+
+      // Keep local FS Access / Tauri sync compatibility
       writeDataToContentFolder(['data', 'Vault'], 'vault_items.json', this.items).catch(() => {});
       writeDataToContentFolder(['data', 'Vault'], 'vault_categories.json', this.categories).catch(() => {});
-      
     } catch (e) {
       console.warn('MapVaultService persist error:', e);
     }

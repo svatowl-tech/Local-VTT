@@ -23,6 +23,7 @@ import { ViewMode, PlayerBlackoutState } from '../types';
 import { DiskSyncState, diskAssetAutoSync } from '../services/diskAssetAutoSync';
 import { UiDensityControl } from './UiDensityControl';
 import { uiDensityService } from '../services/uiDensityService';
+import { ScreenConnectPopover } from './ScreenConnectPopover';
 
 interface Props {
   viewMode: ViewMode;
@@ -94,7 +95,7 @@ export const WindowSwitcherBar: React.FC<Props> = ({
     : 0;
 
   return (
-    <header className={`${isCompact ? 'h-11 sm:h-12' : 'h-13 sm:h-14'} bg-zinc-950 border-b border-zinc-800/80 px-2 sm:px-3 flex items-center justify-between text-zinc-100 select-none z-30 relative shadow-md max-w-full overflow-hidden gap-1.5 transition-all duration-150`}>
+    <header className={`${isCompact ? 'h-11 sm:h-12' : 'h-13 sm:h-14'} bg-zinc-950 border-b border-zinc-800/80 px-2 sm:px-3 flex items-center justify-between text-zinc-100 select-none z-30 relative shadow-md max-w-full gap-1.5 transition-all duration-150`}>
       {/* Brand & Active Map Indicator */}
       <div className="flex items-center space-x-2 shrink-0 min-w-0">
         <div className="h-7 sm:h-8 px-2 flex items-center space-x-1.5 bg-zinc-900 border border-zinc-800 rounded-lg shrink-0">
@@ -302,6 +303,8 @@ export const WindowSwitcherBar: React.FC<Props> = ({
             <SlidersHorizontal className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
           </button>
         </div>
+
+        <ScreenConnectPopover onOpenPlayerWindow={onOpenPlayerWindow} />
 
         <button
           onClick={onOpenPlayerWindow}

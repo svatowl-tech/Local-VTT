@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { BLACKOUT_VIDEO_PRESETS, extractYouTubeId } from '../services/blackoutVideoPresets';
 import { saveIDBMediaFile } from '../services/db';
+import { uploadAssetToServer } from '../services/apiClient';
 
 interface Props {
   blackout?: PlayerBlackoutState;
@@ -159,24 +160,28 @@ export const PlayerCurtainPanel: React.FC<Props> = memo(({
       const isVideo = file.type.startsWith('video/') || file.name.match(/\.(mp4|webm|mov)$/i);
       const isImage = file.type.startsWith('image/') || file.name.match(/\.(png|jpg|jpeg|gif|webp)$/i);
 
-      const mediaKey = `blackout_file_${Date.now()}`;
-      const blobUrl = await saveIDBMediaFile(mediaKey, file);
+      const uploaded = await uploadAssetToServer(file, 'data', 'Blackout');
+      let effectiveUrl = uploaded?.url || '';
+      if (!effectiveUrl) {
+        const mediaKey = `blackout_file_${Date.now()}`;
+        effectiveUrl = await saveIDBMediaFile(mediaKey, file);
+      }
 
       if (isVideo) {
         onUpdateBlackout({
           backgroundMode: 'video',
-          videoUrl: blobUrl,
+          videoUrl: effectiveUrl,
           mediaName: file.name,
         });
       } else if (isImage) {
         onUpdateBlackout({
           backgroundMode: 'image',
-          imageUrl: blobUrl,
+          imageUrl: effectiveUrl,
           mediaName: file.name,
         });
       }
     } catch (err) {
-      console.error('Failed to save background file to IndexedDB:', err);
+      console.error('Failed to upload blackout background file:', err);
     } finally {
       setIsUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = '';

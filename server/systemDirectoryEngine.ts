@@ -9,6 +9,7 @@ import {
   UniversalParsedEntity,
 } from '../src/types/systemDataTypes';
 import { universalParserEngine } from './parsers/universalParserEngine';
+import { getDataRootDir, resolveFileInsideDir, sanitizePathSegment } from './dataDirConfig';
 
 const DEFAULT_SYSTEMS_DIR_NAME = 'systems';
 const SUPPORTED_EXTENSIONS = [
@@ -322,7 +323,7 @@ export class SystemDirectoryEngine {
   private fileCache: Map<string, FileCacheEntry> = new Map();
 
   constructor(customAssetsRoot?: string) {
-    const baseAssetsRoot = customAssetsRoot || path.join(process.cwd(), 'assets');
+    const baseAssetsRoot = customAssetsRoot ? path.resolve(customAssetsRoot) : getDataRootDir();
     this.systemsRoot = path.join(baseAssetsRoot, DEFAULT_SYSTEMS_DIR_NAME);
   }
 
@@ -976,14 +977,8 @@ export class SystemDirectoryEngine {
    * Safely resolves path preventing directory traversal
    */
   public resolveSafeSystemFilePath(relativePath: string): string | null {
-    const decoded = decodeURIComponent(relativePath);
-    const resolved = path.resolve(this.systemsRoot, decoded);
-
-    if (!resolved.startsWith(path.resolve(this.systemsRoot))) {
-      return null;
-    }
-
-    if (!fs.existsSync(resolved)) {
+    const resolved = resolveFileInsideDir(this.systemsRoot, relativePath);
+    if (!resolved || !fs.existsSync(resolved)) {
       return null;
     }
 
@@ -999,7 +994,10 @@ export class SystemDirectoryEngine {
   ): { success: boolean; manifest: TTRPGSystemManifest } {
     this.ensureCanonicalStructure();
 
-    const safeFolderName = name.replace(/[^a-zA-Z0-9_\u0400-\u04FF-]/g, '_');
+    const safeFolderName = sanitizePathSegment(
+      name.replace(/[^a-zA-Z0-9_\u0400-\u04FF-]/g, '_'),
+      'custom_system'
+    );
     const sysId = safeFolderName.toLowerCase();
     const sysDir = path.join(this.systemsRoot, safeFolderName);
 

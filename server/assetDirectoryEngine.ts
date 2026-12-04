@@ -4,6 +4,13 @@ import crypto from 'crypto';
 import { systemDirectoryEngine } from './systemDirectoryEngine';
 import { taggingEngine } from './taggingEngine';
 import { CATEGORY_DEFINITIONS } from './regexTagDictionary';
+import {
+  getDataRootDir,
+  resolveFileInsideDir,
+  sanitizeFileName,
+  sanitizePathSegment,
+  writeJsonAtomic,
+} from './dataDirConfig';
 
 export interface DiskAssetMap {
   id: string;
@@ -179,9 +186,7 @@ export class AssetDirectoryEngine {
   private isScanning: boolean = false;
 
   constructor(customPath?: string) {
-    this.assetsRoot = customPath
-      ? path.resolve(customPath)
-      : path.resolve(process.cwd(), DEFAULT_ASSETS_DIR_NAME);
+    this.assetsRoot = customPath ? path.resolve(customPath) : getDataRootDir();
 
     this.ensureCanonicalStructure();
   }
@@ -677,16 +682,18 @@ export class AssetDirectoryEngine {
    * Resolves safe local file path preventing Directory Traversal attacks
    */
   public resolveSafeFilePath(section: string, relativePath: string): string | null {
-    const decodedRelPath = decodeURIComponent(relativePath);
-    const resolvedPath = path.resolve(this.assetsRoot, section, decodedRelPath);
-
-    // Prevent Path Traversal
-    const expectedBase = path.resolve(this.assetsRoot, section);
-    if (!resolvedPath.startsWith(expectedBase)) {
+    const safeSection = sanitizePathSegment(section, '');
+    if (!safeSection) return null;
+    const expectedBase = path.resolve(this.assetsRoot, safeSection);
+    const resolvedPath = resolveFileInsideDir(expectedBase, relativePath);
+    if (!resolvedPath || !fs.existsSync(resolvedPath)) {
       return null;
     }
-
-    if (!fs.existsSync(resolvedPath)) {
+    try {
+      if (!fs.statSync(resolvedPath).isFile()) {
+        return null;
+      }
+    } catch {
       return null;
     }
 
@@ -694,7 +701,54 @@ export class AssetDirectoryEngine {
   }
 
   /**
-   * Saves a session JSON file to disk in `assets/data/Sessions/`
+   * Saves an uploaded media file directly into `<DATA_DIR>/<section>/<category>/<filename>`
+   * and returns a persistent `/api/assets/file/...` URL accessible across all devices.
+   */
+  public saveUploadedAsset(
+    section: 'maps' | 'props' | 'music' | 'sfx' | 'effects' | 'data',
+    category: string,
+    originalFilename: string,
+    buffer: Buffer
+  ): { filePath: string; relativePath: string; url: string; category: string; filename: string } {
+    this.ensureCanonicalStructure();
+    const safeSection = sanitizePathSegment(section, 'maps');
+    const cleanCat = sanitizePathSegment(
+      category && category !== 'Без категории' ? category : safeSection === 'data' ? 'Uploads' : 'Custom',
+      'Custom'
+    );
+    const { base, ext } = sanitizeFileName(originalFilename, 'asset');
+    const safeExt = ext || '.bin';
+    const uniqueName = `${base}_${Date.now().toString(36)}${safeExt}`;
+
+    const targetDir = path.join(this.assetsRoot, safeSection, cleanCat);
+    if (!fs.existsSync(targetDir)) {
+      fs.mkdirSync(targetDir, { recursive: true });
+    }
+
+    const filePath = resolveFileInsideDir(targetDir, uniqueName);
+    if (!filePath) {
+      throw new Error('Rejected unsafe upload target path');
+    }
+
+    fs.writeFileSync(filePath, buffer);
+
+    const relFromSection = path.relative(path.join(this.assetsRoot, safeSection), filePath).replace(/\\/g, '/');
+    const url = `/api/assets/file/${safeSection}/${encodeURIComponent(relFromSection)}`;
+
+    // Invalidate scan cache so the uploaded asset is immediately discoverable
+    this.cachedScan = null;
+
+    return {
+      filePath,
+      relativePath: relFromSection,
+      url,
+      category: cleanCat,
+      filename: uniqueName,
+    };
+  }
+
+  /**
+   * Saves a session JSON file to disk in `<DATA_DIR>/data/Sessions/`
    */
   public saveSessionSnapshot(sessionData: any, filename?: string): { success: boolean; filename: string; path: string } {
     this.ensureCanonicalStructure();
@@ -710,11 +764,15 @@ export class AssetDirectoryEngine {
       2,
       '0'
     )}`;
-    const finalFilename = filename || `AetherMap_Session_${dateStr}.json`;
-    const targetPath = path.join(sessionsDir, finalFilename);
+    const rawName = filename || `AetherMap_Session_${dateStr}.json`;
+    const safeName = sanitizeFileName(rawName, `AetherMap_Session_${dateStr}`).full;
+    const targetPath = resolveFileInsideDir(sessionsDir, safeName);
+    if (!targetPath) {
+      throw new Error('Invalid session filename');
+    }
 
-    fs.writeFileSync(targetPath, JSON.stringify(sessionData, null, 2), 'utf8');
-    return { success: true, filename: finalFilename, path: targetPath };
+    writeJsonAtomic(targetPath, sessionData);
+    return { success: true, filename: safeName, path: targetPath };
   }
 
   /**

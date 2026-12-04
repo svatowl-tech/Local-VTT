@@ -1,0 +1,11 @@
+node_modules
+dist
+assets
+src-tauri/target
+.git
+.env
+.env.local
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db

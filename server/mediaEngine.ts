@@ -1,5 +1,9 @@
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import { MapItem, ParsedMediaResult } from './types';
+import { getDataSubDir, sanitizeFileName } from './dataDirConfig';
+import { assetDirectoryEngine } from './assetDirectoryEngine';
 
 // Preset sample maps (both animated video and high-res battlemaps)
 export const DEFAULT_MAP_LIBRARY: MapItem[] = [
@@ -100,21 +104,57 @@ export const DEFAULT_MAP_LIBRARY: MapItem[] = [
   }
 ];
 
-// In-memory store for uploaded media to stream cleanly to both Window 1 and Window 2
+// In-memory LRU-like cache backed by disk under DATA_DIR/data/Uploads
 const uploadedMediaBuffers = new Map<string, { buffer: Buffer; mimeType: string }>();
 
 export function storeMediaBuffer(id: string, buffer: Buffer, mimeType: string): void {
-  uploadedMediaBuffers.set(id, { buffer, mimeType });
+  const safeId = sanitizeFileName(id, 'media').base;
+  uploadedMediaBuffers.set(safeId, { buffer, mimeType });
+  if (uploadedMediaBuffers.size > 32) {
+    const oldestKey = uploadedMediaBuffers.keys().next().value;
+    if (oldestKey) uploadedMediaBuffers.delete(oldestKey);
+  }
+  try {
+    const uploadsDir = getDataSubDir('data', 'Uploads');
+    fs.writeFileSync(path.join(uploadsDir, `${safeId}.bin`), buffer);
+    fs.writeFileSync(path.join(uploadsDir, `${safeId}.meta.json`), JSON.stringify({ mimeType }));
+  } catch (err) {
+    console.warn('[MediaEngine] Failed to persist media buffer to disk:', err);
+  }
 }
 
 export function getMediaBuffer(id: string): { buffer: Buffer; mimeType: string } | undefined {
-  return uploadedMediaBuffers.get(id);
+  const safeId = sanitizeFileName(id, '').base;
+  if (!safeId) return undefined;
+
+  const cached = uploadedMediaBuffers.get(safeId);
+  if (cached) return cached;
+
+  try {
+    const uploadsDir = getDataSubDir('data', 'Uploads');
+    const binPath = path.join(uploadsDir, `${safeId}.bin`);
+    const metaPath = path.join(uploadsDir, `${safeId}.meta.json`);
+    if (fs.existsSync(binPath)) {
+      const buffer = fs.readFileSync(binPath);
+      let mimeType = 'application/octet-stream';
+      if (fs.existsSync(metaPath)) {
+        const meta = JSON.parse(fs.readFileSync(metaPath, 'utf-8'));
+        if (meta?.mimeType) mimeType = meta.mimeType;
+      }
+      return { buffer, mimeType };
+    }
+  } catch (err) {
+    console.warn('[MediaEngine] Failed to load media buffer from disk:', err);
+  }
+  return undefined;
 }
 
 export function parseUploadedMedia(
   buffer: Buffer,
   originalFilename: string,
-  mimeType: string
+  mimeType: string,
+  category?: string,
+  section: 'maps' | 'props' | 'music' | 'sfx' | 'effects' | 'data' = 'maps'
 ): ParsedMediaResult {
   // Heavy computation on backend: SHA-256 Checksum
   const hash = crypto.createHash('sha256').update(buffer).digest('hex');
@@ -130,19 +170,25 @@ export function parseUploadedMedia(
   }
 
   const generatedId = `custom-map-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
-  const effectiveMime = mimeType || (isVideo ? 'video/mp4' : 'image/png');
 
-  // Store in backend media store
-  storeMediaBuffer(generatedId, buffer, effectiveMime);
-
-  // If file is small (< 4MB), generate base64 dataUrl, otherwise provide backend stream URL `/api/media/${generatedId}`
-  let dataUrl = `/api/media/${generatedId}`;
-  if (fileSize < 4 * 1024 * 1024) {
-    const base64 = buffer.toString('base64');
-    dataUrl = `data:${effectiveMime};base64,${base64}`;
+  // Save directly into canonical disk library so both Master and Player tabs stream via HTTP Range from server disk
+  let dataUrl = '';
+  try {
+    const saved = assetDirectoryEngine.saveUploadedAsset(
+      section,
+      category || 'Custom',
+      originalFilename,
+      buffer
+    );
+    dataUrl = saved.url;
+  } catch (err) {
+    console.warn('[MediaEngine] Falling back to media store for upload:', err);
+    const effectiveMime = mimeType || (isVideo ? 'video/mp4' : 'image/png');
+    storeMediaBuffer(generatedId, buffer, effectiveMime);
+    dataUrl = `/api/media/${generatedId}`;
   }
 
-  // Default estimations (will be updated dynamically by backend when rendered or calculated)
+  // Default estimations (client refines exact dimensions upon load)
   const defaultWidth = isVideo ? 1920 : 1600;
   const defaultHeight = isVideo ? 1080 : 1200;
   const aspectRatio = defaultWidth / defaultHeight;
@@ -161,3 +207,4 @@ export function parseUploadedMedia(
     recommendedGridSize: 50,
   };
 }
+

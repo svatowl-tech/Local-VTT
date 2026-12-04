@@ -9,14 +9,32 @@ body,
   height: 100%;
   margin: 0;
   padding: 0;
-  background-color: #000000;
+  background-color: #09090b;
   color: #f4f4f5;
   overflow: hidden;
   user-select: none;
   -webkit-user-select: none;
 }
 
-/* Optimize GPU rasterization for smooth 120fps video maps and panning */
+/* Safari 11 / macOS Aqua button reset: prevents native white glossy gradients on buttons */
+button,
+input,
+select,
+textarea {
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  appearance: none;
+  background-image: none;
+  box-sizing: border-box;
+}
+
+button {
+  background-color: transparent;
+  border-style: solid;
+  border-width: 0px;
+}
+
+/* Optimize GPU rasterization for smooth video maps and panning */
 .transform-gpu {
   transform: translateZ(0);
   will-change: transform;
@@ -57,14 +75,8 @@ html.low-spec-mode .backdrop-blur-lg,
 html.low-spec-mode .backdrop-blur-xl,
 html.low-spec-mode .backdrop-blur-2xl,
 html.low-spec-mode .backdrop-blur {
-  -webkit-backdrop-filter: none !important;
-  backdrop-filter: none !important;
-  background-color: rgba(9, 9, 11, 0.96) !important;
-}
-
-html.low-spec-mode * {
-  text-shadow: none !important;
-  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.4) !important;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 body {
@@ -72,50 +84,48 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
-/* Global Range Slider Styling for easy grabbing */
+/* Global Range Slider Styling */
 input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
   height: 8px;
   border-radius: 6px;
+  background-color: #27272a;
   cursor: pointer;
 }
 
 input[type="range"]::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
   background: #f59e0b;
   border: 2px solid #18181b;
-  box-shadow: 0 0 8px rgba(245, 158, 11, 0.5);
+  box-shadow: 0 0 6px rgba(245, 158, 11, 0.5);
   cursor: grab;
   transition: transform 0.15s ease, background-color 0.15s ease;
 }
 
 input[type="range"]::-webkit-slider-thumb:hover {
-  transform: scale(1.2);
+  transform: scale(1.15);
   background: #fbbf24;
 }
 
 input[type="range"]::-webkit-slider-thumb:active {
   cursor: grabbing;
-  transform: scale(1.25);
+  transform: scale(1.2);
   background: #d97706;
 }
 
 input[type="range"]::-moz-range-thumb {
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
   background: #f59e0b;
   border: 2px solid #18181b;
-  box-shadow: 0 0 8px rgba(245, 158, 11, 0.5);
+  box-shadow: 0 0 6px rgba(245, 158, 11, 0.5);
   cursor: grab;
-  transition: transform 0.15s ease, background-color 0.15s ease;
 }
 
-input[type="range"]::-moz-range-thumb:hover {
-  transform: scale(1.2);
-  background: #fbbf24;
-}
 

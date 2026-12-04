@@ -179,11 +179,83 @@ export async function updateGridSettings(
   return { success: true, grid: updatedGrid };
 }
 
+export async function uploadAssetToServer(
+  file: File,
+  section: 'maps' | 'props' | 'music' | 'sfx' | 'effects' | 'data',
+  category?: string
+): Promise<{
+  success: boolean;
+  url: string;
+  category: string;
+  filename: string;
+  fileSize: number;
+  mimeType: string;
+} | null> {
+  try {
+    const formData = new FormData();
+    formData.append('section', section);
+    if (category) {
+      formData.append('category', category);
+    }
+    formData.append('file', file);
+
+    const res = await fetchWithTimeout('/api/assets/upload', {
+      method: 'POST',
+      body: formData,
+    }, 120000);
+
+    const data = await safeParseJson<{
+      success: boolean;
+      url: string;
+      category: string;
+      filename: string;
+      fileSize: number;
+      mimeType: string;
+    }>(res);
+    if (data && data.success && data.url) {
+      return data;
+    }
+  } catch (err) {
+    console.warn('[apiClient] Asset server upload fallback triggered:', err);
+  }
+  return null;
+}
+
+export async function fetchVaultStateServer(): Promise<{ items: any[]; categories: string[]; updatedAt: number } | null> {
+  try {
+    const res = await fetchWithTimeout('/api/vault', {}, 5000);
+    const data = await safeParseJson<{ success: boolean; items: any[]; categories: string[]; updatedAt: number }>(res);
+    if (data && data.success) {
+      return {
+        items: Array.isArray(data.items) ? data.items : [],
+        categories: Array.isArray(data.categories) ? data.categories : [],
+        updatedAt: data.updatedAt || 0,
+      };
+    }
+  } catch {
+    // Offline fallback
+  }
+  return null;
+}
+
+export async function saveVaultStateServer(items: any[], categories: string[]): Promise<boolean> {
+  try {
+    const res = await fetchWithTimeout('/api/vault', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items, categories }),
+    }, 8000);
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 export async function uploadCustomMap(file: File, category?: string): Promise<MapItem> {
   const mapId = `custom-map-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
   const isVideo = file.type.startsWith('video/') || /\.(mp4|webm|mov|m4v|avi|mkv)$/i.test(file.name);
 
-  // 1. Generate thumbnail and detect exact dimensions on client
+  // 1. Generate lightweight thumbnail and detect exact dimensions on client
   let mediaMeta = {
     width: isVideo ? 1920 : 1600,
     height: isVideo ? 1080 : 1200,
@@ -201,9 +273,6 @@ export async function uploadCustomMap(file: File, category?: string): Promise<Ma
     console.warn('Could not generate client thumbnail:', e);
   }
 
-  // 2. Always persist raw blob into local IndexedDB
-  const mediaBlobUrl = await saveIDBMediaFile(mapId, file);
-
   let fileHash = `${file.size}-${file.name}`;
   try {
     // @ts-ignore
@@ -215,15 +284,20 @@ export async function uploadCustomMap(file: File, category?: string): Promise<Ma
     // fallback
   }
 
+  // 2. Upload file to Umbrel / Express server first so all browsers/devices stream from server disk
   let serverDataUrl = '';
   try {
     const formData = new FormData();
+    if (category) {
+      formData.append('category', category);
+    }
+    formData.append('section', 'maps');
     formData.append('mapFile', file);
 
     const res = await fetchWithTimeout('/api/map/parse', {
       method: 'POST',
       body: formData,
-    }, 5000);
+    }, 120000);
 
     const data = await safeParseJson<{ parsedMedia: any }>(res);
     if (data && data.parsedMedia) {
@@ -231,10 +305,16 @@ export async function uploadCustomMap(file: File, category?: string): Promise<Ma
       if (data.parsedMedia.hash) fileHash = data.parsedMedia.hash;
     }
   } catch (err) {
-    // Backend offline / desktop mode -> handled gracefully
+    // Backend offline / desktop static mode -> fall back to IndexedDB
   }
 
-  const effectiveUrl = serverDataUrl || mediaBlobUrl || `idb://${mapId}`;
+  // 3. Only persist large media binary in local IndexedDB if server upload did not succeed
+  let fallbackBlobUrl = '';
+  if (!serverDataUrl) {
+    fallbackBlobUrl = await saveIDBMediaFile(mapId, file);
+  }
+
+  const effectiveUrl = serverDataUrl || fallbackBlobUrl || `idb://${mapId}`;
   const effectiveThumbnail = mediaMeta.thumbnailUrl || effectiveUrl;
 
   const mapItem: MapItem = {

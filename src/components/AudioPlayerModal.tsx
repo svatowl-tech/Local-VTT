@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { audioEngine } from '../services/audioEngine';
 import { AudioPlaylist, AudioTrack } from '../types';
 import { FloatingWindow } from './FloatingWindow';
+import { uploadAssetToServer } from '../services/apiClient';
 import {
   Music,
   Play,
@@ -127,19 +128,24 @@ export const AudioPlayerModal: React.FC<Props> = ({
     setIsAddingTrack(false);
   };
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0 || !selectedPlaylist) return;
 
-    Array.from(files).forEach((file) => {
-      const blobUrl = URL.createObjectURL(file);
+    const playlistId = selectedPlaylist.id;
+    const playlistName = selectedPlaylist.name || 'Custom';
+
+    for (const file of Array.from(files)) {
       const cleanTitle = file.name.replace(/\.[^/.]+$/, '');
-      audioEngine.addTrackToPlaylist(selectedPlaylist.id, {
+      const uploaded = await uploadAssetToServer(file, 'music', playlistName);
+      const effectiveUrl = uploaded?.url || URL.createObjectURL(file);
+
+      audioEngine.addTrackToPlaylist(playlistId, {
         title: cleanTitle,
-        url: blobUrl,
-        artist: 'Локальный файл',
+        url: effectiveUrl,
+        artist: uploaded ? `Сервер (${playlistName})` : 'Локальный файл',
       });
-    });
+    }
 
     if (fileInputRef.current) fileInputRef.current.value = '';
     setIsAddingTrack(false);

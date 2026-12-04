@@ -13,6 +13,7 @@ import { PlayerBlackoutScreen } from './PlayerBlackoutScreen';
 import { PlayerInitiative4SideHUD } from './PlayerInitiative4SideHUD';
 import { PlayerSceneTransitionOverlay } from './PlayerSceneTransitionOverlay';
 import { tauriWindowManager } from '../services/tauriWindowManager';
+import { wsSyncClient, WsConnectionStatus } from '../services/wsSyncClient';
 import {
   getLayerZIndex,
   getLayerOpacity,
@@ -32,13 +33,33 @@ export const PlayerView: React.FC<Props> = memo(({ session }) => {
     () => tauriWindowManager.getConfig().clickThrough
   );
   const [showStatusToast, setShowStatusToast] = useState<boolean>(false);
+  const [wsStatus, setWsStatus] = useState<WsConnectionStatus>(
+    () => wsSyncClient.getStatusSnapshot().status
+  );
+  const [controlsPinnedVisible, setControlsPinnedVisible] = useState<boolean>(false);
+  const hideControlsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     const unsubscribe = tauriWindowManager.subscribe((cfg) => {
       setIsClickThrough(cfg.clickThrough);
     });
-    return () => unsubscribe();
+    const unsubWs = wsSyncClient.subscribeStatus((snap) => {
+      setWsStatus(snap.status);
+    });
+    return () => {
+      unsubscribe();
+      unsubWs();
+      if (hideControlsTimerRef.current) clearTimeout(hideControlsTimerRef.current);
+    };
   }, []);
+
+  const revealControlsBriefly = () => {
+    setControlsPinnedVisible(true);
+    if (hideControlsTimerRef.current) clearTimeout(hideControlsTimerRef.current);
+    hideControlsTimerRef.current = setTimeout(() => {
+      setControlsPinnedVisible(false);
+    }, 3500);
+  };
 
   // Global hotkey F8 or Ctrl+Shift+C to toggle Click-Through Mode anytime
   useEffect(() => {
@@ -228,6 +249,7 @@ export const PlayerView: React.FC<Props> = memo(({ session }) => {
   return (
     <div
       ref={containerRef}
+      onClick={revealControlsBriefly}
       className={`w-full h-full bg-black relative overflow-hidden select-none flex items-center justify-center cursor-none group ${
         isClickThrough ? 'pointer-events-none' : ''
       }`}
@@ -415,11 +437,26 @@ export const PlayerView: React.FC<Props> = memo(({ session }) => {
         </div>
       )}
 
-      {/* Hover Overlay Controls for Master/Projector Setup */}
-      <div className="absolute top-4 right-4 opacity-0 group-hover:opacity-100 transition-opacity flex items-center space-x-2 bg-zinc-950/90 backdrop-blur-md px-3 py-1.5 rounded-lg border border-zinc-800 text-xs text-zinc-300 z-50 select-none pointer-events-auto">
-        <div className="flex items-center space-x-1.5 pr-1 border-r border-zinc-800">
-          <div className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-          <span className="font-mono text-[11px] text-zinc-400">ПРОЕКЦИЯ</span>
+      {/* Hover / Touch Overlay Controls for Master/Projector Setup */}
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className={`absolute top-4 right-4 transition-opacity flex items-center space-x-2 bg-zinc-950/90 backdrop-blur-md px-3 py-1.5 rounded-lg border border-zinc-800 text-xs text-zinc-300 z-50 select-none pointer-events-auto cursor-default ${
+          controlsPinnedVisible ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+        }`}
+      >
+        <div className="flex items-center space-x-1.5 pr-2 border-r border-zinc-800">
+          <div
+            className={`w-2 h-2 rounded-full ${
+              wsStatus === 'connected'
+                ? 'bg-emerald-400 animate-pulse'
+                : wsStatus === 'connecting'
+                ? 'bg-amber-400 animate-pulse'
+                : 'bg-rose-500'
+            }`}
+          />
+          <span className="font-mono text-[11px] text-zinc-300">
+            {wsStatus === 'connected' ? 'ПРОЕКЦИЯ • ОНЛАЙН' : wsStatus === 'connecting' ? 'ПОДКЛЮЧЕНИЕ...' : 'ОФЛАЙН'}
+          </span>
         </div>
 
         {/* Click-Through Toggle Button */}

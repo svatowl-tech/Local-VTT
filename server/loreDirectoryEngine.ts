@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { WorldLoreItem, LoreCategory } from '../src/types/worldLoreTypes';
 import { loreParserEngine } from './parsers/loreParserEngine';
+import { getDataRootDir } from './dataDirConfig';
 
 const WORLD_FOLDER_MAP: Record<string, string> = {
   dnd5e_faerun: 'Faerun_DND5e',
@@ -15,7 +16,7 @@ export class LoreDirectoryEngine {
   private cache: Map<string, { timestamp: number; items: WorldLoreItem[] }> = new Map();
 
   private getRootLorePath(): string {
-    return path.join(process.cwd(), 'assets', 'lore');
+    return path.join(getDataRootDir(), 'lore');
   }
 
   public invalidateCache(worldId?: string): void {

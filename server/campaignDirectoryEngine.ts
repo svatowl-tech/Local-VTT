@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { CampaignData } from '../src/types/campaignTypes';
 import { GoogleGenAI } from '@google/genai';
+import { getDataSubDir, resolveFileInsideDir, writeJsonAtomic } from './dataDirConfig';
 
 export interface CampaignSummary {
   id: string;
@@ -22,11 +23,7 @@ export interface CampaignSummary {
 
 export class CampaignDirectoryEngine {
   private getCampaignsDir(): string {
-    const dir = path.join(process.cwd(), 'assets', 'data', 'Campaigns');
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
-    }
-    return dir;
+    return getDataSubDir('data', 'Campaigns');
   }
 
   public sanitizeFilename(nameOrId: string): string {
@@ -95,8 +92,8 @@ export class CampaignDirectoryEngine {
     ];
 
     for (const f of candidateFiles) {
-      const fullPath = path.join(dir, f);
-      if (fs.existsSync(fullPath)) {
+      const fullPath = resolveFileInsideDir(dir, f);
+      if (fullPath && fs.existsSync(fullPath)) {
         try {
           const raw = fs.readFileSync(fullPath, 'utf-8');
           return JSON.parse(raw) as CampaignData;
@@ -140,11 +137,11 @@ export class CampaignDirectoryEngine {
       };
 
       // Atomic write to dedicated campaign file
-      fs.writeFileSync(fullPath, JSON.stringify(toSave, null, 2), 'utf-8');
+      writeJsonAtomic(fullPath, toSave);
 
       // Also update active_campaign.json for quick reboot recovery
       const activePath = path.join(dir, 'active_campaign.json');
-      fs.writeFileSync(activePath, JSON.stringify(toSave, null, 2), 'utf-8');
+      writeJsonAtomic(activePath, toSave);
 
       return { success: true, filePath: fullPath, fileName };
     } catch (err: any) {

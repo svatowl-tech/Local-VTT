@@ -28,6 +28,8 @@ import {
   DEFAULT_PLAYER_TRANSITION,
 } from '../services/tabStateManager';
 import { applyElementalInteraction } from '../services/elementalPhysicsEngine';
+import { wsSyncClient } from '../services/wsSyncClient';
+import { tauriWindowManager } from '../services/tauriWindowManager';
 
 const CHANNEL_NAME = 'aethermap_sync_channel';
 const PERSIST_DEBOUNCE_MS = 300; // Increased debounce to save battery & CPU on low-end laptops
@@ -43,9 +45,18 @@ export function useTabletopSync() {
   const lastChecksumRef = useRef<string>('');
   const persistTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
-  // Initial load from IndexedDB or Backend
+  // Helper to apply incoming remote state strictly locally (zero echo loops)
+  const applyRemoteSession = useCallback((next: TabletopSessionState) => {
+    const validated = ensureTabsIntegrity(next);
+    setSession(validated);
+    saveLocalSessionState(validated).catch(() => {});
+  }, []);
+
+  // Initial load from IndexedDB or Backend + real-time WebSocket & BroadcastChannel sync
   useEffect(() => {
     let mounted = true;
+    const role = tauriWindowManager.isPlayerWindow() ? 'player' : 'master';
+    wsSyncClient.start(role);
 
     async function init() {
       try {
@@ -68,7 +79,63 @@ export function useTabletopSync() {
 
     init();
 
-    // BroadcastChannel for instant sub-millisecond local tab/window state broadcast (0 CPU)
+    const unsubWs = wsSyncClient.subscribeEvents((event) => {
+      if (!mounted) return;
+
+      if (event.type === 'INIT_STATE' && event.session) {
+        applyRemoteSession(event.session);
+        setLoading(false);
+        return;
+      }
+
+      if (event.type === 'SESSION_PATCH') {
+        if (event.session) {
+          applyRemoteSession(event.session);
+        } else if (event.patch) {
+          setSession((prev) => {
+            const merged = ensureTabsIntegrity({
+              ...prev,
+              ...event.patch,
+              updatedAt: event.updatedAt || Date.now(),
+            });
+            saveLocalSessionState(merged).catch(() => {});
+            return merged;
+          });
+        }
+        return;
+      }
+
+      if (event.type === 'CAMERA_UPDATE' && event.camera) {
+        setSession((prev) => ({
+          ...prev,
+          camera: { ...prev.camera, ...event.camera },
+          updatedAt: event.updatedAt || prev.updatedAt,
+        }));
+        return;
+      }
+
+      if (event.type === 'LASER_POINT') {
+        setSession((prev) => ({
+          ...prev,
+          laserPointer: event.laser ?? null,
+        }));
+        return;
+      }
+
+      if (event.type === 'BLACKOUT_UPDATE' && event.playerBlackout) {
+        setSession((prev) => {
+          const merged = {
+            ...prev,
+            playerBlackout: { ...prev.playerBlackout, ...event.playerBlackout },
+            updatedAt: event.updatedAt || Date.now(),
+          };
+          saveLocalSessionState(merged).catch(() => {});
+          return merged;
+        });
+      }
+    });
+
+    // BroadcastChannel for instant sub-millisecond same-browser tab/window broadcast
     if (typeof BroadcastChannel !== 'undefined') {
       const channel = new BroadcastChannel(CHANNEL_NAME);
       channelRef.current = channel;
@@ -83,9 +150,10 @@ export function useTabletopSync() {
       };
     }
 
-    // Smart, lightweight background sync fallback (pauses when tab is in background)
+    // Background polling fallback (only active when WebSocket is disconnected and tab is visible)
     const interval = setInterval(async () => {
       if (typeof document !== 'undefined' && document.hidden) return;
+      if (wsSyncClient.getStatusSnapshot().status === 'connected') return;
 
       try {
         const latest = await fetchSessionState();
@@ -100,18 +168,20 @@ export function useTabletopSync() {
 
     return () => {
       mounted = false;
+      unsubWs();
       clearInterval(interval);
       if (channelRef.current) {
         channelRef.current.close();
       }
       if (persistTimeoutRef.current) clearTimeout(persistTimeoutRef.current);
     };
-  }, []);
+  }, [applyRemoteSession]);
 
   // Internal helper to broadcast and debounce persist
   const applyStateUpdate = useCallback((
     updater: (prev: TabletopSessionState) => TabletopSessionState,
-    partialUpdateForApi: (newSession: TabletopSessionState) => Partial<TabletopSessionState>
+    partialUpdateForApi: (newSession: TabletopSessionState) => Partial<TabletopSessionState>,
+    options?: { skipWsPatch?: boolean }
   ) => {
     setSession((prev) => {
       let newSession = updater(prev);
@@ -143,7 +213,7 @@ export function useTabletopSync() {
 
       newSession.updatedAt = Date.now();
 
-      // Instantly broadcast to other windows (Player View) with zero serialization overhead
+      // Instantly broadcast to other local tabs/windows
       if (channelRef.current) {
         channelRef.current.postMessage({
           type: 'STATE_UPDATE',
@@ -151,11 +221,18 @@ export function useTabletopSync() {
         });
       }
 
-      // Debounce disk I/O & network calls
+      const apiPatch = partialUpdateForApi(newSession);
+
+      // Instantly push over WebSocket to remote Player/Master devices
+      if (!options?.skipWsPatch) {
+        wsSyncClient.sendSessionPatch(apiPatch);
+      }
+
+      // Debounce disk I/O & HTTP persistence
       if (persistTimeoutRef.current) clearTimeout(persistTimeoutRef.current);
       persistTimeoutRef.current = setTimeout(() => {
         saveLocalSessionState(newSession).catch(() => {});
-        updateSessionState(partialUpdateForApi(newSession)).catch(() => {});
+        updateSessionState(apiPatch).catch(() => {});
       }, PERSIST_DEBOUNCE_MS);
 
       return newSession;
@@ -491,11 +568,13 @@ export function useTabletopSync() {
     );
   }, [applyStateUpdate]);
 
-  // Update camera frame
+  // Update camera frame (30fps throttled WebSocket push + debounced HTTP persist)
   const setCamera = useCallback((cameraPartial: Partial<CameraFrame>) => {
+    wsSyncClient.sendCameraUpdate(cameraPartial);
     applyStateUpdate(
       (prev) => ({ ...prev, camera: { ...prev.camera, ...cameraPartial } }),
-      (s) => ({ camera: s.camera })
+      (s) => ({ camera: s.camera }),
+      { skipWsPatch: true }
     );
   }, [applyStateUpdate]);
 
@@ -706,8 +785,9 @@ export function useTabletopSync() {
     );
   }, [applyStateUpdate]);
 
-  // Real-time laser pointer
+  // Real-time laser pointer across local tabs and WebSocket screens
   const syncLaserPointer = useCallback((laser: LaserPointer | null) => {
+    wsSyncClient.sendLaserPoint(laser);
     setSession((prev) => {
       const newSession = { ...prev, laserPointer: laser, updatedAt: Date.now() };
       if (channelRef.current) {

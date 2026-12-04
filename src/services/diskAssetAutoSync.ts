@@ -2,6 +2,7 @@ import { MapItem, AudioPlaylist, SoundEffect } from '../types';
 import { audioEngine } from './audioEngine';
 import { worldLoreService, DEFAULT_WORLDS } from './worldLoreService';
 import { checkIsTauri } from '../utils/apiUrlHelper';
+import { wsSyncClient } from './wsSyncClient';
 import {
   scanDiskAssetDirectory,
   loadAssetFolderContent,
@@ -79,6 +80,15 @@ class DiskAssetAutoSyncService {
 
   constructor() {
     this.restoreFolderBinding();
+    if (typeof window !== 'undefined') {
+      wsSyncClient.subscribeEvents((event) => {
+        if (event.type === 'ASSETS_UPDATED') {
+          setTimeout(() => {
+            this.manualSync().catch(() => {});
+          }, 250);
+        }
+      });
+    }
   }
 
   public registerCallbacks(mapsCb: MapsUpdateCallback, propsCb?: PropsUpdateCallback): void {

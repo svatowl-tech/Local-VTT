@@ -7,6 +7,7 @@ import {
   InitiativeSortDirection,
 } from '../types';
 import { fetchInitiativeState, updateInitiativeStateServer } from './apiClient';
+import { wsSyncClient } from './wsSyncClient';
 
 type InitiativeListener = () => void;
 
@@ -255,6 +256,14 @@ class InitiativeEngine {
         }
       });
     }
+
+    wsSyncClient.subscribeEvents((event) => {
+      if (event.type === 'INITIATIVE_UPDATE' && event.payload) {
+        this.applyRemoteState(event.payload);
+      } else if (event.type === 'INIT_STATE' && event.initiative) {
+        this.applyRemoteState(event.initiative);
+      }
+    });
   }
 
   public async requestRemoteSync(): Promise<void> {
@@ -377,12 +386,16 @@ class InitiativeEngine {
     this.saveToStorageLocalOnly();
     this.broadcastState();
 
-    // Debounced or direct backend server sync
-    updateInitiativeStateServer({
+    const payload = {
       playerDb: this.playerDatabase,
       monsterDb: this.monsterDatabase,
       encounter: this.encounter,
-    }).catch(() => {
+    };
+
+    wsSyncClient.sendInitiativeUpdate(payload);
+
+    // HTTP persistence fallback / disk write
+    updateInitiativeStateServer(payload).catch(() => {
       // offline silent
     });
   }

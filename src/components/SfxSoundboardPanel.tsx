@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { audioEngine } from '../services/audioEngine';
 import { SoundEffect } from '../types';
 import { FloatingWindow } from './FloatingWindow';
+import { uploadAssetToServer } from '../services/apiClient';
 import {
   Zap,
   Volume1,
@@ -109,15 +110,16 @@ export const SfxSoundboardPanel: React.FC<Props> = ({
     return matchesCategory && matchesQuery;
   });
 
-  // Upload file for SFX
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  // Upload file for SFX (persists on server disk with local fallback)
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
-      const objectUrl = URL.createObjectURL(file);
-      setNewSfxUrl(objectUrl);
       if (!newSfxName) {
         setNewSfxName(file.name.replace(/\.[^/.]+$/, ''));
       }
+      const uploaded = await uploadAssetToServer(file, 'sfx', newSfxCategory || 'Combat');
+      const effectiveUrl = uploaded?.url || URL.createObjectURL(file);
+      setNewSfxUrl(effectiveUrl);
     }
   };
 

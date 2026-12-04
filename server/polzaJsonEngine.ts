@@ -830,7 +830,8 @@ Respond ONLY with a valid JSON object matching the requested schema. Do not outp
    */
   private autoSaveEntityToDisk(entityType: PolzaEntityType, jsonData: any, options: PolzaDataGenOptions): string | undefined {
     try {
-      const activeSystemId = options.systemId || systemDirectoryEngine.getActiveSystemId() || 'dnd5e';
+      const rawSystemId = options.systemId || systemDirectoryEngine.getActiveSystemId() || 'dnd5e';
+      const activeSystemId = rawSystemId.replace(/[^a-zA-Z0-9_\u0400-\u04FF&-]/g, '_').replace(/\.\.+/g, '_') || 'dnd5e';
       const activeWorldId = options.worldId || 'dnd5e_faerun';
       const safeId = (jsonData.id || `${entityType}_${Date.now()}`).toLowerCase().replace(/[^a-z0-9_\-]/g, '_');
 
@@ -849,7 +850,11 @@ Respond ONLY with a valid JSON object matching the requested schema. Do not outp
           };
           const cat = categoryMap[entityType] || 'items';
           const systemsRoot = systemDirectoryEngine.getSystemsRoot();
-          const targetDir = path.join(systemsRoot, activeSystemId, cat);
+          const targetDir = path.resolve(systemsRoot, activeSystemId, cat);
+          const resolvedSystemsRoot = path.resolve(systemsRoot);
+          if (!targetDir.startsWith(resolvedSystemsRoot + path.sep)) {
+            return undefined;
+          }
           if (!fs.existsSync(targetDir)) {
             fs.mkdirSync(targetDir, { recursive: true });
           }

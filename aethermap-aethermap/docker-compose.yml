@@ -1,0 +1,20 @@
+version: "3.7"
+
+services:
+  app_proxy:
+    environment:
+      APP_HOST: aethermap-aethermap_web_1
+      APP_PORT: 3000
+      PROXY_AUTH_ADD: "false"
+
+  web:
+    image: ghcr.io/OWNER/REPO:latest
+    restart: on-failure
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DATA_DIR: /app/data
+      GEMINI_API_KEY: ""
+      POLZA_AI_API_KEY: ""
+    volumes:
+      - ${APP_DATA_DIR}/data:/app/data

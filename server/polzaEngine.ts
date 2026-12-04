@@ -10,6 +10,7 @@ import {
   PolzaModelInfo,
   PolzaImageSize,
 } from '../src/types/polzaTypes';
+import { getDataSubDir } from './dataDirConfig';
 
 export const POLZA_AVAILABLE_MODELS: PolzaModelInfo[] = [
   {
@@ -53,11 +54,7 @@ export const POLZA_AVAILABLE_MODELS: PolzaModelInfo[] = [
 
 export class PolzaEngine {
   private getStorageDir(): string {
-    const dir = path.join(process.cwd(), 'assets', 'data', 'ai-generated');
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
-    }
-    return dir;
+    return getDataSubDir('data', 'ai-generated');
   }
 
   /**
@@ -384,7 +381,7 @@ export class PolzaEngine {
         const fileName = `gemini_${Date.now()}_${Math.random().toString(36).substring(2, 7)}.jpg`;
         const localPath = path.join(this.getStorageDir(), fileName);
         fs.writeFileSync(localPath, buffer);
-        const relativeUrl = `/assets/data/ai-generated/${fileName}`;
+        const relativeUrl = `/api/assets/file/data/ai-generated/${fileName}`;
 
         return {
           success: true,
