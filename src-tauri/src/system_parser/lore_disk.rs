@@ -82,31 +82,52 @@ pub fn scan_lore_folder_incremental_rust(
 ) -> Result<ScanLoreIncrementalResult, String> {
     let dir_path = lore_root.join(world_folder);
     if !dir_path.exists() {
-        fs::create_dir_all(&dir_path).map_err(|e| e.to_string())?;
+        if fs::create_dir_all(&dir_path).is_err() {
+            return Ok(ScanLoreIncrementalResult {
+                success: true,
+                world_id: target_world_id.to_string(),
+                entities: Vec::new(),
+                total_json_entities: 0,
+                source_files_parsed: 0,
+                skipped_sources: 0,
+            });
+        }
     }
 
     let mut json_files = Vec::new();
     let mut source_files = Vec::new();
+    const MAX_LORE_FILE_BYTES: u64 = 10 * 1024 * 1024;
 
     if let Ok(entries) = fs::read_dir(&dir_path) {
         for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_file() {
-                let file_name = entry.file_name().to_string_lossy().to_string();
-                if file_name.starts_with('.') {
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_symlink() || !file_type.is_file() {
+                continue;
+            }
+
+            if let Ok(meta) = entry.metadata() {
+                if meta.len() > MAX_LORE_FILE_BYTES {
                     continue;
                 }
-                let ext = path
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .map(|s| s.to_lowercase())
-                    .unwrap_or_default();
+            }
 
-                if ext == "json" {
-                    json_files.push(path);
-                } else if matches!(ext.as_str(), "pdf" | "txt" | "md" | "wiki" | "epub" | "zip") {
-                    source_files.push(path);
-                }
+            let path = entry.path();
+            let file_name = entry.file_name().to_string_lossy().to_string();
+            if file_name.starts_with('.') {
+                continue;
+            }
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|s| s.to_lowercase())
+                .unwrap_or_default();
+
+            if ext == "json" {
+                json_files.push(path);
+            } else if matches!(ext.as_str(), "pdf" | "txt" | "md" | "wiki" | "epub" | "zip") {
+                source_files.push(path);
             }
         }
     }

@@ -18,6 +18,7 @@ import {
 import { saveIDBMediaFile, deleteIDBMediaFile } from './db';
 import { generateImageThumbnail, generateVideoThumbnail } from './thumbnailGenerator';
 import { mapLibraryCatalog } from './mapLibraryCatalog';
+import { isStandaloneTauriRuntime } from '../utils/apiUrlHelper';
 
 async function fetchWithTimeout(url: string, options: RequestInit = {}, timeoutMs = 3500): Promise<Response> {
   const controller = new AbortController();
@@ -49,6 +50,9 @@ async function safeParseJson<T = any>(res: Response): Promise<T | null> {
 }
 
 export async function fetchSessionState(): Promise<TabletopSessionState> {
+  if (isStandaloneTauriRuntime()) {
+    return await getLocalSessionState();
+  }
   try {
     const res = await fetchWithTimeout('/api/session');
     const data = await safeParseJson<TabletopSessionState>(res);
@@ -68,6 +72,10 @@ export async function updateSessionState(
   const current = await getLocalSessionState();
   const updated = { ...current, ...partial, updatedAt: Date.now() };
   await saveLocalSessionState(updated);
+
+  if (isStandaloneTauriRuntime()) {
+    return updated;
+  }
 
   try {
     const res = await fetchWithTimeout('/api/session/update', {

@@ -30,6 +30,7 @@ import {
 import { applyElementalInteraction } from '../services/elementalPhysicsEngine';
 import { wsSyncClient } from '../services/wsSyncClient';
 import { tauriWindowManager } from '../services/tauriWindowManager';
+import { isStandaloneTauriRuntime } from '../utils/apiUrlHelper';
 
 const CHANNEL_NAME = 'aethermap_sync_channel';
 const PERSIST_DEBOUNCE_MS = 300; // Increased debounce to save battery & CPU on low-end laptops
@@ -60,9 +61,22 @@ export function useTabletopSync() {
       : tauriWindowManager.isRemoteWindow()
       ? 'remote'
       : 'master';
-    wsSyncClient.start(role);
+    const standaloneTauri = isStandaloneTauriRuntime();
+    if (!standaloneTauri) {
+      wsSyncClient.start(role);
+    }
 
     async function init() {
+      if (standaloneTauri) {
+        const local = await getLocalSessionState();
+        if (mounted) {
+          const validated = ensureTabsIntegrity(local);
+          setSession(validated);
+          setLoading(false);
+        }
+        return;
+      }
+
       try {
         const initial = await fetchSessionState();
         if (mounted) {
@@ -154,26 +168,28 @@ export function useTabletopSync() {
       };
     }
 
-    // Background polling fallback (only active when WebSocket is disconnected and tab is visible)
-    const interval = setInterval(async () => {
-      if (typeof document !== 'undefined' && document.hidden) return;
-      if (wsSyncClient.getStatusSnapshot().status === 'connected') return;
+    // Background polling fallback (only active when WebSocket is disconnected, tab is visible, and backend server exists)
+    const interval = standaloneTauri
+      ? null
+      : setInterval(async () => {
+          if (typeof document !== 'undefined' && document.hidden) return;
+          if (wsSyncClient.getStatusSnapshot().status === 'connected') return;
 
-      try {
-        const latest = await fetchSessionState();
-        if (latest.checksum && latest.checksum !== lastChecksumRef.current) {
-          lastChecksumRef.current = latest.checksum;
-          setSession(ensureTabsIntegrity(latest));
-        }
-      } catch (err) {
-        // Silent fail in background
-      }
-    }, 6000);
+          try {
+            const latest = await fetchSessionState();
+            if (latest.checksum && latest.checksum !== lastChecksumRef.current) {
+              lastChecksumRef.current = latest.checksum;
+              setSession(ensureTabsIntegrity(latest));
+            }
+          } catch (err) {
+            // Silent fail in background
+          }
+        }, 6000);
 
     return () => {
       mounted = false;
       unsubWs();
-      clearInterval(interval);
+      if (interval) clearInterval(interval);
       if (channelRef.current) {
         channelRef.current.close();
       }

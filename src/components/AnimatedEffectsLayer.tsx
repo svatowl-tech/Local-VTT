@@ -8,6 +8,7 @@ import {
 import { FastParticlePool } from '../utils/FastParticlePool';
 import { particleSpriteCache } from '../utils/precomputedParticleSprites';
 import { SpatialHashGrid2D } from '../utils/SpatialHashGrid2D';
+import { systemSpecsService } from '../services/systemSpecsService';
 
 interface Props {
   effects: AnimatedEffect[];
@@ -54,16 +55,18 @@ export const AnimatedEffectsLayer: React.FC<Props> = memo(({
     const firePool = firePoolRef.current;
     const steamPool = steamPoolRef.current;
     const spatialGrid = spatialGridRef.current;
+    const isLowSpec = systemSpecsService.getSpecs().lowSpecModeActive;
+    const frameInterval = isLowSpec ? 66 : 33;
 
     const renderLoop = (ts: number = performance.now()) => {
       const dt = ts - lastTs;
-      if (document.hidden || dt < 33) {
+      if (document.hidden || dt < frameInterval) {
         rafRef.current = requestAnimationFrame(renderLoop);
         return;
       }
       lastTs = ts;
 
-      time += 0.04;
+      time += isLowSpec ? 0.06 : 0.04;
       ctx.clearRect(0, 0, width, height);
 
       // Clean up stale water states
@@ -180,7 +183,8 @@ export const AnimatedEffectsLayer: React.FC<Props> = memo(({
           ctx.restore();
 
           // 2. Spawn Rising Flame Particles into TypedArray Pool
-          const spawnCount = Math.min(3, Math.round(2 * intensity));
+          const maxSpawn = isLowSpec ? 1 : 3;
+          const spawnCount = Math.min(maxSpawn, Math.max(1, Math.round((isLowSpec ? 1 : 2) * intensity)));
           for (let s = 0; s < spawnCount; s++) {
             let px = cx;
             let py = cy;
@@ -276,6 +280,10 @@ export const AnimatedEffectsLayer: React.FC<Props> = memo(({
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
     };
   }, [effects, width, height, offsetX, offsetY]);
+
+  if (!effects || effects.length === 0) {
+    return null;
+  }
 
   return (
     <div

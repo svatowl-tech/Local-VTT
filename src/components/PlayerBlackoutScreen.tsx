@@ -3,6 +3,7 @@ import { PlayerBlackoutState } from '../types';
 import { Shield, Sparkles, Compass, Swords, Volume2, VolumeX } from 'lucide-react';
 import { getCachedMediaUrl } from '../services/mediaCache';
 import { BLACKOUT_VIDEO_PRESETS, extractYouTubeId } from '../services/blackoutVideoPresets';
+import { systemSpecsService } from '../services/systemSpecsService';
 
 interface Props {
   blackout?: PlayerBlackoutState;
@@ -85,7 +86,16 @@ export const PlayerBlackoutScreen: React.FC<Props> = memo(({ blackout }) => {
     window.addEventListener('resize', handleResize);
 
     // Particle pool
-    const particleCount = mode === 'embers' ? 40 : 25;
+    const isLowSpec = systemSpecsService.getSpecs().lowSpecModeActive;
+    const particleCount = isLowSpec
+      ? mode === 'embers'
+        ? 16
+        : 10
+      : mode === 'embers'
+      ? 40
+      : 25;
+    const updateIntervalSec = isLowSpec ? 0.066 : 0.033;
+
     const particles = Array.from({ length: particleCount }, () => ({
       x: Math.random() * (width || 800),
       y: Math.random() * (height || 600),
@@ -102,21 +112,29 @@ export const PlayerBlackoutScreen: React.FC<Props> = memo(({ blackout }) => {
 
     const render = (time: number) => {
       try {
+        if (document.hidden) {
+          animId = requestAnimationFrame(render);
+          return;
+        }
+
         const dt = Math.min((time - lastTime) / 1000, 0.1);
         lastTime = time;
         accumTime += dt;
 
-        // Cap updates to ~30 FPS (0.033s interval) for high performance on older laptops
-        if (accumTime >= 0.033) {
+        // Cap updates (~30 FPS normal, ~15 FPS low-spec) for performance on older laptops
+        if (accumTime >= updateIntervalSec) {
           accumTime = 0;
 
           ctx.clearRect(0, 0, width, height);
 
+          const speedMult = isLowSpec ? 2.2 : 1.3;
+          const pulseStep = isLowSpec ? 0.1 : 0.06;
+
           // Draw embers without costly shadowBlur software filters
           for (const p of particles) {
-            p.y -= p.speedY * 1.3;
-            p.x += p.speedX * 1.0;
-            p.pulse += 0.06;
+            p.y -= p.speedY * speedMult;
+            p.x += p.speedX * (isLowSpec ? 1.6 : 1.0);
+            p.pulse += pulseStep;
 
             if (p.y < -10) {
               p.y = height + 10;

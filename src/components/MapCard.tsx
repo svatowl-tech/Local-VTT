@@ -159,7 +159,7 @@ export const MapCard: React.FC<Props> = memo(({
     <div
       onMouseDown={(e) => onSelect(e, mapItem)}
       onContextMenu={handleRightClick}
-      className={`absolute pointer-events-auto transition-shadow transform-gpu select-none ${
+      className={`absolute pointer-events-auto select-none ${
         isSelected ? 'shadow-[0_0_25px_rgba(251,191,36,0.35)]' : ''
       }`}
       style={{
@@ -170,7 +170,7 @@ export const MapCard: React.FC<Props> = memo(({
         transform: `rotate(${mapItem.rotation}deg)`,
         zIndex: mapItem.zIndex,
         opacity: mapItem.opacity,
-        willChange: 'transform, left, top',
+        willChange: isSelected ? 'transform, left, top' : 'auto',
         contain: 'layout style',
       }}
     >

@@ -36,27 +36,30 @@ class SystemSpecsService {
   private specs: SystemSpecs;
   private listeners: Set<SpecsListener> = new Set();
   private fpsHistory: number[] = [];
-  private lastFpsCalcTime = performance.now();
+  private lastFpsCalcTime = typeof performance !== 'undefined' ? performance.now() : 0;
   private frameCount = 0;
   private currentFps = 60;
   private rafId: number | null = null;
+  private hasProbedWebgl = false;
 
   constructor() {
     this.specs = this.detectInitialSpecs();
     this.applyLowSpecMode(this.specs.lowSpecModeActive);
-    this.startFpsLoop();
   }
 
   private detectInitialSpecs(): SystemSpecs {
     const isClient = typeof window !== 'undefined';
     const ua = isClient ? navigator.userAgent : '';
     const platform = isClient ? navigator.platform : '';
+    const isTauriDesktop =
+      isClient && Boolean((window as any).__TAURI_INTERNALS__ || (window as any).__TAURI__);
 
     // OS Detection
     let osName = 'Unknown OS';
     let osVersion = 'Unknown';
     let isMac = false;
     let isHighSierra = false;
+    let isLinux = false;
 
     if (ua.includes('Macintosh') || platform.includes('Mac')) {
       isMac = true;
@@ -71,62 +74,33 @@ class SystemSpecsService {
       }
     } else if (ua.includes('Windows')) {
       osName = 'Windows';
-    } else if (ua.includes('Linux')) {
-      osName = 'Linux';
+    } else if (ua.includes('Linux') || platform.includes('Linux')) {
+      isLinux = true;
+      osName = isTauriDesktop ? 'Linux Desktop (Safe WebKit)' : 'Linux';
     }
 
-    // CPU Cores
+    // CPU Cores & Device Memory
     const cpuCores = isClient ? navigator.hardwareConcurrency || 2 : 2;
+    const deviceMemory = isClient && typeof (navigator as any).deviceMemory === 'number'
+      ? Number((navigator as any).deviceMemory)
+      : undefined;
     const cpuDescription =
-      cpuCores <= 2 ? 'Intel Core 2 Duo / Dual-Core (1.4 - 2.4 GHz)' : `${cpuCores} логических ядер`;
+      cpuCores <= 2 ? 'Dual-Core / Low-Power CPU' : `${cpuCores} логических ядер`;
 
-    // WebGL & GPU Detection
-    let gpuVendor = 'Generic / Default';
-    let gpuRenderer = 'Default Graphics';
-    let webglVersion = 'WebGL 1.0 / Disabled';
-    let maxTextureSize = 2048;
-    let maxRenderbufferSize = 2048;
-    let isNvidia320M = false;
-    let isLowSpecGpu = false;
-
-    if (isClient) {
-      try {
-        const canvas = document.createElement('canvas');
-        const gl =
-          (canvas.getContext('webgl2') as WebGLRenderingContext | null) ||
-          (canvas.getContext('webgl') as WebGLRenderingContext | null) ||
-          (canvas.getContext('experimental-webgl') as WebGLRenderingContext | null);
-
-        if (gl) {
-          webglVersion = gl instanceof (window as any).WebGL2RenderingContext ? 'WebGL 2.0' : 'WebGL 1.0';
-          maxTextureSize = gl.getParameter(gl.MAX_TEXTURE_SIZE) || 2048;
-          maxRenderbufferSize = gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) || 2048;
-
-          const dbgExt = gl.getExtension('WEBGL_debug_renderer_info');
-          if (dbgExt) {
-            gpuVendor = gl.getParameter(dbgExt.UNMASKED_VENDOR_WEBGL) || 'NVIDIA / Apple';
-            gpuRenderer = gl.getParameter(dbgExt.UNMASKED_RENDERER_WEBGL) || 'GeForce 320M';
-          }
-        }
-      } catch (e) {
-        console.warn('Could not probe WebGL capabilities', e);
-      }
-    }
-
-    if (
-      gpuRenderer.toLowerCase().includes('320m') ||
-      gpuRenderer.toLowerCase().includes('tesla') ||
-      gpuRenderer.toLowerCase().includes('geforce 3') ||
-      gpuRenderer.toLowerCase().includes('geforce 9') ||
-      gpuRenderer.toLowerCase().includes('intel hd 3000') ||
-      cpuCores <= 2
-    ) {
-      isNvidia320M = true;
-      isLowSpecGpu = true;
-    }
+    // Safe defaults without synchronous boot-time WebGL2 context creation
+    const gpuVendor = isLinux && isTauriDesktop ? 'Linux X11/WebKit Safe 2D' : 'Generic / Default';
+    const gpuRenderer = isLinux && isTauriDesktop ? '2D Safe Rasterizer' : 'Default Graphics';
+    const webglVersion = isLinux && isTauriDesktop ? '2D Safe Mode (WebKitGTK)' : 'Deferred';
+    const maxTextureSize = 2048;
+    const maxRenderbufferSize = 2048;
+    const isNvidia320M = cpuCores <= 2;
+    const isLowSpecGpu =
+      cpuCores <= 2 ||
+      (deviceMemory !== undefined && deviceMemory <= 4) ||
+      (isLinux && isTauriDesktop);
 
     // Memory estimation
-    let estimatedRam = '2 GB (Ограниченный объем)';
+    let estimatedRam = deviceMemory ? `~${deviceMemory} GB RAM` : 'Определяется браузером';
     let jsHeapUsedMB: number | undefined;
     let jsHeapTotalMB: number | undefined;
     let jsHeapLimitMB: number | undefined;
@@ -136,22 +110,23 @@ class SystemSpecsService {
       jsHeapUsedMB = Math.round(mem.usedJSHeapSize / (1024 * 1024));
       jsHeapTotalMB = Math.round(mem.totalJSHeapSize / (1024 * 1024));
       jsHeapLimitMB = Math.round(mem.jsHeapSizeLimit / (1024 * 1024));
-      estimatedRam = `~2 GB (JS Heap: ${jsHeapUsedMB}MB / ${jsHeapTotalMB}MB)`;
+      estimatedRam = `${deviceMemory ? `~${deviceMemory} GB ` : ''}(JS Heap: ${jsHeapUsedMB}MB / ${jsHeapTotalMB}MB)`;
     }
 
-    // Check saved preference or auto-enable on low spec
-    let lowSpecModeActive = true; // Auto-default to true on low spec hardware
+    // Check saved preference or auto-enable on older / Linux desktop hardware
+    let lowSpecModeActive = true;
     if (isClient) {
       const saved = localStorage.getItem('aethermap_low_spec_mode');
       if (saved !== null) {
         lowSpecModeActive = saved === 'true';
       } else {
-        // Auto-enable for Core 2 Duo / 2GB RAM / High Sierra
-        lowSpecModeActive = isLowSpecGpu || isHighSierra || cpuCores <= 2;
+        lowSpecModeActive =
+          isLowSpecGpu ||
+          isHighSierra ||
+          cpuCores <= 2 ||
+          (isLinux && (cpuCores <= 4 || (deviceMemory !== undefined && deviceMemory <= 4) || isTauriDesktop));
       }
     }
-
-    const isTauriDesktop = isClient && !!(window as any).__TAURI_INTERNALS__;
 
     return {
       osName,
@@ -180,10 +155,75 @@ class SystemSpecsService {
     };
   }
 
+  private probeWebglOnce() {
+    if (this.hasProbedWebgl || typeof window === 'undefined') return;
+    this.hasProbedWebgl = true;
+
+    // Never probe hardware WebGL contexts inside Linux Tauri WebKitGTK where drivers may deadlock
+    if (this.specs.osName.includes('Linux') && this.specs.isTauriDesktop) {
+      return;
+    }
+
+    try {
+      const canvas = document.createElement('canvas');
+      const gl =
+        (canvas.getContext('webgl2') as WebGLRenderingContext | null) ||
+        (canvas.getContext('webgl') as WebGLRenderingContext | null) ||
+        (canvas.getContext('experimental-webgl') as WebGLRenderingContext | null);
+
+      if (!gl) return;
+
+      const webglVersion =
+        typeof (window as any).WebGL2RenderingContext !== 'undefined' &&
+        gl instanceof (window as any).WebGL2RenderingContext
+          ? 'WebGL 2.0'
+          : 'WebGL 1.0';
+      const maxTextureSize = gl.getParameter(gl.MAX_TEXTURE_SIZE) || 2048;
+      const maxRenderbufferSize = gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) || 2048;
+
+      let gpuVendor = this.specs.gpuVendor;
+      let gpuRenderer = this.specs.gpuRenderer;
+      const dbgExt = gl.getExtension('WEBGL_debug_renderer_info');
+      if (dbgExt) {
+        gpuVendor = gl.getParameter(dbgExt.UNMASKED_VENDOR_WEBGL) || gpuVendor;
+        gpuRenderer = gl.getParameter(dbgExt.UNMASKED_RENDERER_WEBGL) || gpuRenderer;
+      }
+
+      const lowerRenderer = gpuRenderer.toLowerCase();
+      const isNvidia320M =
+        lowerRenderer.includes('320m') ||
+        lowerRenderer.includes('tesla') ||
+        lowerRenderer.includes('geforce 3') ||
+        lowerRenderer.includes('geforce 9') ||
+        lowerRenderer.includes('intel hd 3000') ||
+        this.specs.cpuCores <= 2;
+
+      this.specs = {
+        ...this.specs,
+        webglVersion,
+        maxTextureSize,
+        maxRenderbufferSize,
+        gpuVendor,
+        gpuRenderer,
+        isNvidia320M,
+        isLowSpecGpu: this.specs.isLowSpecGpu || isNvidia320M,
+      };
+      this.notify();
+    } catch {
+      // Ignore WebGL probe failure safely
+    }
+  }
+
   private startFpsLoop() {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || this.rafId !== null) return;
+    this.lastFpsCalcTime = performance.now();
+    this.frameCount = 0;
 
     const measure = (now: number) => {
+      if (this.listeners.size === 0) {
+        this.rafId = null;
+        return;
+      }
       this.frameCount++;
       const elapsed = now - this.lastFpsCalcTime;
       if (elapsed >= 1000) {
@@ -200,6 +240,13 @@ class SystemSpecsService {
     };
 
     this.rafId = requestAnimationFrame(measure);
+  }
+
+  private stopFpsLoop() {
+    if (this.rafId !== null && typeof cancelAnimationFrame !== 'undefined') {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
   }
 
   private updateMemoryAndFps() {
@@ -253,8 +300,17 @@ class SystemSpecsService {
 
   public subscribe(listener: SpecsListener): () => void {
     this.listeners.add(listener);
+    if (this.listeners.size === 1) {
+      this.probeWebglOnce();
+      this.startFpsLoop();
+    }
     listener({ ...this.specs });
-    return () => this.listeners.delete(listener);
+    return () => {
+      this.listeners.delete(listener);
+      if (this.listeners.size === 0) {
+        this.stopFpsLoop();
+      }
+    };
   }
 
   private notify() {

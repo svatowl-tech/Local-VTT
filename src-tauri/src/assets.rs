@@ -1,7 +1,32 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+const MAX_SCAN_DEPTH: usize = 10;
+const MAX_ASSET_FILES: usize = 15_000;
+
+/// Resolves relative asset paths (such as "assets" or "assets/lore") to a safe user directory
+pub fn resolve_app_dir(raw_path: &str) -> PathBuf {
+    let trimmed = raw_path.trim();
+    if !trimmed.is_empty() && trimmed != "assets" && Path::new(trimmed).is_absolute() {
+        return PathBuf::from(trimmed);
+    }
+
+    let base = if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
+        PathBuf::from(home).join("Documents").join("AetherMap")
+    } else if let Some(xdg) = std::env::var_os("XDG_DATA_HOME") {
+        PathBuf::from(xdg).join("aethermap")
+    } else {
+        std::env::temp_dir().join("aethermap")
+    };
+
+    if trimmed.is_empty() || trimmed == "assets" {
+        base.join("assets")
+    } else {
+        base.join(trimmed)
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DiskAssetItem {
@@ -43,7 +68,9 @@ pub fn scan_assets_folder(root_dir: &Path) -> Result<DiskScanSummary, std::io::E
         }
 
         let mut section_cats = Vec::new();
-        scan_recursive(&section_path, section, &section_path, &mut items, &mut section_cats)?;
+        if section_path.is_dir() && items.len() < MAX_ASSET_FILES {
+            let _ = scan_recursive(&section_path, section, &section_path, &mut items, &mut section_cats, 0);
+        }
         section_cats.sort();
         section_cats.dedup();
         categories_map.insert(section.to_string(), section_cats);
@@ -78,13 +105,28 @@ fn scan_recursive(
     base_dir: &Path,
     items: &mut Vec<DiskAssetItem>,
     categories: &mut Vec<String>,
+    depth: usize,
 ) -> Result<(), std::io::Error> {
-    if !dir.is_dir() {
+    if depth >= MAX_SCAN_DEPTH || items.len() >= MAX_ASSET_FILES {
         return Ok(());
     }
 
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Ok(());
+    };
+
+    for entry in entries.flatten() {
+        if items.len() >= MAX_ASSET_FILES {
+            break;
+        }
+
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_symlink() {
+            continue;
+        }
+
         let path = entry.path();
         let file_name = entry.file_name().to_string_lossy().to_string();
 
@@ -92,17 +134,19 @@ fn scan_recursive(
             continue;
         }
 
-        if path.is_dir() {
+        if file_type.is_dir() {
             let cat_name = file_name.clone();
             categories.push(cat_name);
-            scan_recursive(&path, section, base_dir, items, categories)?;
-        } else if path.is_file() {
+            let _ = scan_recursive(&path, section, base_dir, items, categories, depth + 1);
+        } else if file_type.is_file() {
             let ext = path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
             if is_valid_asset_extension(&ext, section) {
-                let metadata = entry.metadata()?;
+                let Ok(metadata) = entry.metadata() else {
+                    continue;
+                };
                 let rel_path = path.strip_prefix(base_dir).unwrap_or(&path).to_string_lossy().to_string();
                 let parent_folder = path.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "General".to_string());
-                
+
                 let id = format!("{}-{}", section, &rel_path.replace(['/', '\\'], "_"));
                 let mtime = metadata.modified().ok()
                     .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())

@@ -76,6 +76,9 @@ export const DrawingCanvasLayer: React.FC<Props> = memo(({
 
   // 1. Bake completed drawing strokes onto an offscreen canvas only when `drawings` changes
   useEffect(() => {
+    if (drawings.length === 0 && !currentStroke) {
+      return;
+    }
     if (!staticCanvasRef.current) {
       staticCanvasRef.current = document.createElement('canvas');
     }
@@ -131,6 +134,10 @@ export const DrawingCanvasLayer: React.FC<Props> = memo(({
       });
     }
   }, [currentStroke, targetW, targetH, offsetX, offsetY]);
+
+  if (drawings.length === 0 && !currentStroke) {
+    return null;
+  }
 
   return (
     <canvas

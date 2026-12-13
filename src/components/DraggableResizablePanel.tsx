@@ -106,11 +106,16 @@ export const DraggableResizablePanel: React.FC<Props> = ({
   const dragStartRef = useRef({ x: 0, y: 0 });
   const initialBoundsRef = useRef<Bounds>(bounds);
 
-  // Save to localStorage when bounds change
+  // Debounced save to localStorage when bounds change (avoids 60Hz JSON.stringify during drag/resize)
   useEffect(() => {
-    try {
-      localStorage.setItem(`${STORAGE_PREFIX}${id}`, JSON.stringify(bounds));
-    } catch (e) {}
+    const timer = setTimeout(() => {
+      try {
+        localStorage.setItem(`${STORAGE_PREFIX}${id}`, JSON.stringify(bounds));
+      } catch {
+        // ignore storage quota errors
+      }
+    }, 250);
+    return () => clearTimeout(timer);
   }, [id, bounds]);
 
   // Window Resize Listener: automatically shifts and clamps panels within window boundaries

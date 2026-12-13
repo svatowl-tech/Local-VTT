@@ -1,30 +1,49 @@
-import React, { useState, useEffect, memo } from 'react';
+import React, { useState, useEffect, useRef, memo } from 'react';
 import { getCachedMediaUrl } from '../services/mediaCache';
 import { resolveApiUrl } from '../utils/apiUrlHelper';
+import { systemSpecsService } from '../services/systemSpecsService';
 import { MapItem } from '../types';
 
 interface Props {
   mapItem: MapItem;
   className?: string;
+  isThumbnail?: boolean;
 }
 
-export const MediaRenderer: React.FC<Props> = memo(({ mapItem, className }) => {
+export const MediaRenderer: React.FC<Props> = memo(({ mapItem, className, isThumbnail = false }) => {
+  const hasImagePosterThumbnail = Boolean(
+    isThumbnail &&
+      mapItem.type === 'video' &&
+      mapItem.thumbnailUrl &&
+      mapItem.thumbnailUrl !== mapItem.url &&
+      !/\.(mp4|webm|mov|m4v)(\?|$)/i.test(mapItem.thumbnailUrl) &&
+      !mapItem.thumbnailUrl.startsWith('data:video/')
+  );
+
+  const renderAsVideo = mapItem.type === 'video' && !hasImagePosterThumbnail;
+  const preferredRawUrl =
+    hasImagePosterThumbnail || (isThumbnail && mapItem.type !== 'video' && mapItem.thumbnailUrl)
+      ? mapItem.thumbnailUrl!
+      : mapItem.url;
+
   // Determine safe initial URL (data:, blob:, http:, /api/ are immediately usable)
   const initialUrl =
-    mapItem.url && !mapItem.url.startsWith('idb://')
-      ? mapItem.url
-      : mapItem.thumbnailUrl && !mapItem.thumbnailUrl.startsWith('idb://')
+    preferredRawUrl && !preferredRawUrl.startsWith('idb://')
+      ? preferredRawUrl
+      : mapItem.thumbnailUrl && !mapItem.thumbnailUrl.startsWith('idb://') && !renderAsVideo
       ? mapItem.thumbnailUrl
       : '';
 
   const [resolvedUrl, setResolvedUrl] = useState<string>(initialUrl);
   const [loadError, setLoadError] = useState<boolean>(false);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const isLowSpec = systemSpecsService.getSpecs().lowSpecModeActive;
 
   useEffect(() => {
     let mounted = true;
     setLoadError(false);
 
-    getCachedMediaUrl(mapItem.id, mapItem.url).then((url) => {
+    getCachedMediaUrl(mapItem.id, preferredRawUrl).then((url) => {
       if (mounted && url && url !== resolvedUrl) {
         setResolvedUrl(url);
       }
@@ -33,7 +52,27 @@ export const MediaRenderer: React.FC<Props> = memo(({ mapItem, className }) => {
     return () => {
       mounted = false;
     };
-  }, [mapItem.url, mapItem.id]);
+  }, [preferredRawUrl, mapItem.id]);
+
+  // Pause active canvas video decoding when the window/tab is hidden
+  useEffect(() => {
+    if (!renderAsVideo || isThumbnail) return;
+
+    const handleVisibility = () => {
+      const vid = videoRef.current;
+      if (!vid) return;
+      if (document.hidden) {
+        vid.pause();
+      } else {
+        vid.play().catch(() => {});
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [renderAsVideo, isThumbnail]);
 
   const handleMediaError = () => {
     // If current resolved URL fails, attempt fallback to thumbnail or backend stream
@@ -49,18 +88,31 @@ export const MediaRenderer: React.FC<Props> = memo(({ mapItem, className }) => {
 
   const hasValidMedia = Boolean(resolvedUrl && resolvedUrl.trim() && !loadError);
 
-  if (mapItem.type === 'video') {
+  if (renderAsVideo) {
     return (
-      <div className="w-full h-full relative bg-zinc-950 overflow-hidden select-none">
+      <div
+        className="w-full h-full relative bg-zinc-950 overflow-hidden select-none"
+        onMouseEnter={() => {
+          if (isThumbnail && !isLowSpec && videoRef.current) {
+            videoRef.current.play().catch(() => {});
+          }
+        }}
+        onMouseLeave={() => {
+          if (isThumbnail && videoRef.current) {
+            videoRef.current.pause();
+          }
+        }}
+      >
         {hasValidMedia ? (
           <video
+            ref={videoRef}
             key={resolvedUrl}
             src={resolvedUrl || undefined}
-            autoPlay
+            autoPlay={!isThumbnail}
             loop
             muted
             playsInline
-            preload="auto"
+            preload={isThumbnail ? 'metadata' : 'auto'}
             onError={handleMediaError}
             className={className || "w-full h-full object-cover pointer-events-none transform-gpu"}
             style={{
@@ -85,7 +137,7 @@ export const MediaRenderer: React.FC<Props> = memo(({ mapItem, className }) => {
           src={resolvedUrl || undefined}
           alt=""
           aria-label={mapItem.name}
-          loading="eager"
+          loading={isThumbnail ? 'lazy' : 'eager'}
           decoding="async"
           onError={handleMediaError}
           className={className || "w-full h-full object-cover pointer-events-none transform-gpu"}
@@ -107,6 +159,7 @@ export const MediaRenderer: React.FC<Props> = memo(({ mapItem, className }) => {
     prev.mapItem.url === next.mapItem.url &&
     prev.mapItem.thumbnailUrl === next.mapItem.thumbnailUrl &&
     prev.mapItem.type === next.mapItem.type &&
-    prev.className === next.className
+    prev.className === next.className &&
+    prev.isThumbnail === next.isThumbnail
   );
 });

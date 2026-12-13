@@ -143,9 +143,13 @@ pub fn calculate_spell_metrics(
 }
 
 #[tauri::command]
-pub fn scan_disk_assets(root_path: String) -> Result<assets::DiskScanSummary, String> {
-    let path = Path::new(&root_path);
-    assets::scan_assets_folder(path).map_err(|e| e.to_string())
+pub async fn scan_disk_assets(root_path: String) -> Result<assets::DiskScanSummary, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let resolved = assets::resolve_app_dir(&root_path);
+        assets::scan_assets_folder(&resolved).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -281,31 +285,43 @@ pub fn parse_system_raw_data(
 }
 
 #[tauri::command]
-pub fn parse_system_file(
+pub async fn parse_system_file(
     file_path: String,
     default_system: Option<String>,
 ) -> Result<system_parser::UniversalParseResult, String> {
-    let path = Path::new(&file_path);
-    system_parser::parse_file_on_disk(path, default_system.as_deref())
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = Path::new(&file_path);
+        system_parser::parse_file_on_disk(path, default_system.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn scan_and_parse_system_directory(
+pub async fn scan_and_parse_system_directory(
     systems_dir: String,
     system_id: Option<String>,
 ) -> Result<Vec<system_parser::SystemDataItemRust>, String> {
-    let path = Path::new(&systems_dir);
-    system_parser::disk_scanner::scan_systems_directory(path, system_id.as_deref())
+    tauri::async_runtime::spawn_blocking(move || {
+        let resolved = assets::resolve_app_dir(&systems_dir);
+        system_parser::disk_scanner::scan_systems_directory(&resolved, system_id.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn import_parsed_entities_rust(
+pub async fn import_parsed_entities_rust(
     target_dir: String,
     system_id: String,
     entities: Vec<system_parser::UniversalParsedEntity>,
 ) -> Result<system_parser::ImportResult, String> {
-    let path = Path::new(&target_dir);
-    system_parser::disk_scanner::import_entities_to_disk(path, &system_id, &entities)
+    tauri::async_runtime::spawn_blocking(move || {
+        let resolved = assets::resolve_app_dir(&target_dir);
+        system_parser::disk_scanner::import_entities_to_disk(&resolved, &system_id, &entities)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -341,106 +357,103 @@ pub fn parse_lore_raw_data(
 }
 
 #[tauri::command]
-pub fn save_lore_item_rust(
+pub async fn save_lore_item_rust(
     lore_dir: String,
     world_folder: String,
     item_json_str: String,
     filename: String,
 ) -> Result<system_parser::lore_disk::SaveLoreItemResult, String> {
-    let path = Path::new(&lore_dir);
-    system_parser::lore_disk::save_lore_item_to_disk_rust(path, &world_folder, &item_json_str, &filename)
+    tauri::async_runtime::spawn_blocking(move || {
+        let resolved = assets::resolve_app_dir(&lore_dir);
+        system_parser::lore_disk::save_lore_item_to_disk_rust(&resolved, &world_folder, &item_json_str, &filename)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn delete_lore_item_rust(
+pub async fn delete_lore_item_rust(
     lore_dir: String,
     world_folder: String,
     filename: String,
 ) -> Result<bool, String> {
-    let path = Path::new(&lore_dir);
-    system_parser::lore_disk::delete_lore_item_from_disk_rust(path, &world_folder, &filename)
+    tauri::async_runtime::spawn_blocking(move || {
+        let resolved = assets::resolve_app_dir(&lore_dir);
+        system_parser::lore_disk::delete_lore_item_from_disk_rust(&resolved, &world_folder, &filename)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn scan_lore_folder_incremental_rust(
+pub async fn scan_lore_folder_incremental_rust(
     lore_dir: String,
     world_folder: String,
     target_world_id: String,
     target_system_id: String,
     force_reparse: Option<bool>,
 ) -> Result<system_parser::lore_disk::ScanLoreIncrementalResult, String> {
-    let path = Path::new(&lore_dir);
-    system_parser::lore_disk::scan_lore_folder_incremental_rust(
-        path,
-        &world_folder,
-        &target_world_id,
-        &target_system_id,
-        force_reparse.unwrap_or(false),
-    )
-}
-
-
-
-
-#[tauri::command]
-pub fn read_binary_file_rust(file_path: String) -> Result<Vec<u8>, String> {
-    use std::fs;
-    let path = Path::new(&file_path);
-    if !path.exists() {
-        return Err(format!("File does not exist: {}", file_path));
-    }
-    fs::read(path).map_err(|e| format!("Failed to read file {}: {}", file_path, e))
+    tauri::async_runtime::spawn_blocking(move || {
+        let resolved = assets::resolve_app_dir(&lore_dir);
+        system_parser::lore_disk::scan_lore_folder_incremental_rust(
+            &resolved,
+            &world_folder,
+            &target_world_id,
+            &target_system_id,
+            force_reparse.unwrap_or(false),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn write_json_file_rust(
+pub async fn read_binary_file_rust(file_path: String) -> Result<Vec<u8>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use std::fs;
+        let path = Path::new(&file_path);
+        if !path.exists() {
+            return Err(format!("File does not exist: {}", file_path));
+        }
+        fs::read(path).map_err(|e| format!("Failed to read file {}: {}", file_path, e))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn write_json_file_rust(
     root_path: String,
     sub_path: Vec<String>,
     file_name: String,
     content: String,
 ) -> Result<String, String> {
-    use std::fs;
-    use std::path::PathBuf;
-    
-    // Resolve relative path to user's Documents/AetherMap on macOS if not absolute
-    let mut path = if root_path.is_empty() || root_path == "assets" || !Path::new(&root_path).is_absolute() {
-        if let Some(home) = std::env::var_os("HOME") {
-            let mut p = PathBuf::from(home);
-            p.push("Documents");
-            p.push("AetherMap");
-            if !root_path.is_empty() && root_path != "assets" {
-                p.push(&root_path);
-            } else {
-                p.push("assets");
-            }
-            p
-        } else {
-            PathBuf::from(&root_path)
-        }
-    } else {
-        PathBuf::from(&root_path)
-    };
+    tauri::async_runtime::spawn_blocking(move || {
+        use std::fs;
 
-    for sub in sub_path {
-        path.push(sub);
-    }
-
-    if !path.exists() {
-        if let Err(e) = fs::create_dir_all(&path) {
-            // Fallback to system temp directory if user directory has permission issues
-            let mut fallback_path = std::env::temp_dir().join("aethermap");
-            if let Ok(_) = fs::create_dir_all(&fallback_path) {
-                fallback_path.push(&file_name);
-                let _ = fs::write(&fallback_path, &content);
-                return Ok(fallback_path.to_string_lossy().into_owned());
-            }
-            return Err(format!("Failed to create directories: {}", e));
+        let mut path = assets::resolve_app_dir(&root_path);
+        for sub in sub_path {
+            path.push(sub);
         }
-    }
-    path.push(file_name);
-    
-    match fs::write(&path, content) {
-        Ok(_) => Ok(path.to_string_lossy().into_owned()),
-        Err(e) => Err(format!("Failed to write file: {}", e)),
-    }
+
+        if !path.exists() {
+            if let Err(e) = fs::create_dir_all(&path) {
+                let mut fallback_path = std::env::temp_dir().join("aethermap");
+                if fs::create_dir_all(&fallback_path).is_ok() {
+                    fallback_path.push(&file_name);
+                    let _ = fs::write(&fallback_path, &content);
+                    return Ok(fallback_path.to_string_lossy().into_owned());
+                }
+                return Err(format!("Failed to create directories: {}", e));
+            }
+        }
+        path.push(file_name);
+
+        match fs::write(&path, content) {
+            Ok(_) => Ok(path.to_string_lossy().into_owned()),
+            Err(e) => Err(format!("Failed to write file: {}", e)),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }

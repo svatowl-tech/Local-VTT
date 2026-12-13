@@ -17,6 +17,21 @@ export function checkIsTauri(): boolean {
   return false;
 }
 
+/**
+ * True when running inside a packaged Tauri desktop build (tauri:// or tauri.localhost)
+ * where there is no local Node/Express backend serving /api/* or /ws.
+ */
+export function isStandaloneTauriRuntime(): boolean {
+  if (!checkIsTauri() || typeof window === 'undefined') return false;
+  const origin = (window.location?.origin || '').toLowerCase();
+  const protocol = (window.location?.protocol || '').toLowerCase();
+  return (
+    protocol === 'tauri:' ||
+    origin.startsWith('tauri:') ||
+    origin.includes('tauri.localhost')
+  );
+}
+
 export function getApiBaseUrl(): string {
   if (checkIsTauri()) {
     // Prepend the local Express backend server address

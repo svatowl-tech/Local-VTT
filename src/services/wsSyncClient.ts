@@ -6,6 +6,7 @@ import {
   SoundEffect,
   TabletopSessionState,
 } from '../types';
+import { isStandaloneTauriRuntime } from '../utils/apiUrlHelper';
 
 export type WsConnectionStatus = 'connected' | 'connecting' | 'disconnected';
 export type WsClientRole = 'master' | 'player' | 'remote';
@@ -109,7 +110,10 @@ class WsSyncClient {
 
   private getWsUrl(): string {
     if (typeof window === 'undefined' || !window.location) return '';
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    if (isStandaloneTauriRuntime()) return '';
+    const rawProtocol = (window.location.protocol || '').toLowerCase();
+    if (rawProtocol !== 'http:' && rawProtocol !== 'https:') return '';
+    const protocol = rawProtocol === 'https:' ? 'wss:' : 'ws:';
     const host = window.location.host;
     if (!host) return '';
     return `${protocol}//${host}/ws?role=${encodeURIComponent(this.role)}`;
@@ -118,6 +122,11 @@ class WsSyncClient {
   public start(role: WsClientRole): void {
     this.role = role;
     if (typeof window === 'undefined' || typeof WebSocket === 'undefined') {
+      return;
+    }
+    if (isStandaloneTauriRuntime()) {
+      this.started = true;
+      this.updateStatus('disconnected');
       return;
     }
 
@@ -131,7 +140,7 @@ class WsSyncClient {
 
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', () => {
-        if (!document.hidden && this.status !== 'connected') {
+        if (!document.hidden && this.status !== 'connected' && !isStandaloneTauriRuntime()) {
           this.reconnectDelayMs = 500;
           this.connect();
         }
@@ -140,7 +149,7 @@ class WsSyncClient {
 
     if (typeof window !== 'undefined') {
       window.addEventListener('online', () => {
-        if (this.status !== 'connected') {
+        if (this.status !== 'connected' && !isStandaloneTauriRuntime()) {
           this.reconnectDelayMs = 500;
           this.connect();
         }
@@ -156,6 +165,7 @@ class WsSyncClient {
 
   private connect(): void {
     if (typeof window === 'undefined' || typeof WebSocket === 'undefined') return;
+    if (isStandaloneTauriRuntime()) return;
     if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
       return;
     }

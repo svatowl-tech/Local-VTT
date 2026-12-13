@@ -6,6 +6,8 @@ use std::time::UNIX_EPOCH;
 const SUPPORTED_EXTS: &[&str] = &[
     "json", "yaml", "yml", "md", "txt", "xml", "gcs", "csv", "tsv", "db", "jsonl",
 ];
+const MAX_SYSTEM_SCAN_DEPTH: usize = 10;
+const MAX_SYSTEM_FILES: usize = 10_000;
 
 pub fn scan_systems_directory(
     systems_root: &Path,
@@ -20,11 +22,17 @@ pub fn scan_systems_directory(
     let entries = fs::read_dir(systems_root).map_err(|e| e.to_string())?;
 
     for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.is_dir() {
+        if items.len() >= MAX_SYSTEM_FILES {
+            break;
+        }
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_symlink() || !file_type.is_dir() {
             continue;
         }
 
+        let path = entry.path();
         let folder_name = entry.file_name().to_string_lossy().to_string();
         if folder_name.starts_with('.') {
             continue;
@@ -38,8 +46,8 @@ pub fn scan_systems_directory(
             }
         }
 
-        // Recursively walk this system folder
-        scan_folder_recursive(&path, &sys_id, &folder_name, &mut items);
+        // Recursively walk this system folder safely
+        scan_folder_recursive(&path, &sys_id, &folder_name, &mut items, 0);
     }
 
     Ok(items)
@@ -50,9 +58,24 @@ fn scan_folder_recursive(
     sys_id: &str,
     folder_name: &str,
     items: &mut Vec<SystemDataItemRust>,
+    depth: usize,
 ) {
+    if depth >= MAX_SYSTEM_SCAN_DEPTH || items.len() >= MAX_SYSTEM_FILES {
+        return;
+    }
+
     if let Ok(entries) = fs::read_dir(dir_path) {
         for entry in entries.flatten() {
+            if items.len() >= MAX_SYSTEM_FILES {
+                break;
+            }
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_symlink() {
+                continue;
+            }
+
             let path = entry.path();
             let file_name = entry.file_name().to_string_lossy().to_string();
 
@@ -60,9 +83,9 @@ fn scan_folder_recursive(
                 continue;
             }
 
-            if path.is_dir() {
-                scan_folder_recursive(&path, sys_id, folder_name, items);
-            } else if path.is_file() {
+            if file_type.is_dir() {
+                scan_folder_recursive(&path, sys_id, folder_name, items, depth + 1);
+            } else if file_type.is_file() {
                 let ext = path
                     .extension()
                     .and_then(|e| e.to_str())

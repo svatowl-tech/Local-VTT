@@ -9,7 +9,13 @@ const MEDIA_STORE = 'media_files';
 const CURRENT_SESSION_KEY = 'active_tabletop_session';
 
 async function createSafeBlobUrl(blob: Blob): Promise<string> {
-  if (checkIsTauri()) {
+  const isMacTauri =
+    checkIsTauri() &&
+    typeof navigator !== 'undefined' &&
+    /mac/i.test(navigator.userAgent || '');
+
+  // Only small blobs on macOS WKWebView need DataURL fallback; Linux/Windows & large videos use zero-copy ObjectURL
+  if (isMacTauri && blob.size <= 8 * 1024 * 1024) {
     try {
       return await new Promise<string>((resolve) => {
         const reader = new FileReader();

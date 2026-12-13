@@ -30,6 +30,14 @@ export default defineConfig(() => {
     build: {
       target: ['es2018', 'safari11'],
       cssTarget: 'safari11',
+      rollupOptions: {
+        output: {
+          manualChunks: {
+            'react-vendor': ['react', 'react-dom'],
+            'icons-vendor': ['lucide-react'],
+          },
+        },
+      },
     },
     server: {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.

@@ -40,6 +40,15 @@ export const FogCanvasRenderer: React.FC<Props> = memo(({
   });
   const rafIdRef = useRef<number | null>(null);
   const lastTimeRef = useRef<number>(0);
+  const lastMaskSigRef = useRef<{
+    len: number;
+    firstPt: unknown;
+    w: number;
+    h: number;
+    ox: number;
+    oy: number;
+  }>({ len: -1, firstPt: null, w: 0, h: 0, ox: 0, oy: 0 });
+  const compositeNowRef = useRef<(() => void) | null>(null);
 
   const isLowSpec = systemSpecsService.getSpecs().lowSpecModeActive;
   const styleType = fog.style || 'white-mist';
@@ -63,15 +72,26 @@ export const FogCanvasRenderer: React.FC<Props> = memo(({
     }
   }, [fog.enabled, styleType, theme, textureRes]);
 
-  // 2. Pre-bake Fog Reveal / Conceal Alpha Mask onto Offscreen Canvas using fast Sprite Stamps
+  // 2. Pre-bake Fog Reveal / Conceal Alpha Mask onto Offscreen Canvas (Incremental O(1) on drag append)
   useEffect(() => {
-    if (!fog.enabled) return;
+    if (!fog.enabled) {
+      lastMaskSigRef.current.len = -1;
+      return;
+    }
 
     if (!maskCanvasRef.current) {
       maskCanvasRef.current = document.createElement('canvas');
     }
 
     const maskCanvas = maskCanvasRef.current;
+    const dimsChanged =
+      maskCanvas.width !== targetWidth ||
+      maskCanvas.height !== targetHeight ||
+      lastMaskSigRef.current.w !== targetWidth ||
+      lastMaskSigRef.current.h !== targetHeight ||
+      lastMaskSigRef.current.ox !== offsetX ||
+      lastMaskSigRef.current.oy !== offsetY;
+
     if (maskCanvas.width !== targetWidth || maskCanvas.height !== targetHeight) {
       maskCanvas.width = targetWidth;
       maskCanvas.height = targetHeight;
@@ -80,19 +100,36 @@ export const FogCanvasRenderer: React.FC<Props> = memo(({
     const maskCtx = maskCanvas.getContext('2d', { alpha: true });
     if (!maskCtx) return;
 
-    // Start with fully opaque mask
-    maskCtx.clearRect(0, 0, targetWidth, targetHeight);
-    maskCtx.fillStyle = 'rgba(0, 0, 0, 1)';
-    maskCtx.fillRect(0, 0, targetWidth, targetHeight);
+    const history = fog.history || [];
+    const firstPt = history.length > 0 ? history[0] : null;
+    const prevSig = lastMaskSigRef.current;
 
-    // Apply brush strokes onto the mask using fast point decimation
-    if (fog.history && fog.history.length > 0) {
-      const activeHistory = fog.history.length > 30
-        ? tabletopMathEngine.decimateFogPoints(fog.history as any)
-        : fog.history;
+    const canIncrementalAppend =
+      !dimsChanged &&
+      prevSig.len >= 0 &&
+      history.length > prevSig.len &&
+      (prevSig.len === 0 || firstPt === prevSig.firstPt);
 
-      for (let i = 0; i < activeHistory.length; i++) {
-        const pt = activeHistory[i];
+    let pointsToDraw = history;
+    let startIdx = 0;
+
+    if (canIncrementalAppend) {
+      startIdx = prevSig.len;
+    } else {
+      // Full mask reset (initial mount, resize, undo, reset fog)
+      maskCtx.globalCompositeOperation = 'source-over';
+      maskCtx.clearRect(0, 0, targetWidth, targetHeight);
+      maskCtx.fillStyle = 'rgba(0, 0, 0, 1)';
+      maskCtx.fillRect(0, 0, targetWidth, targetHeight);
+
+      if (history.length > 30) {
+        pointsToDraw = tabletopMathEngine.decimateFogPoints(history as any) as typeof history;
+      }
+    }
+
+    if (pointsToDraw.length > startIdx) {
+      for (let i = startIdx; i < pointsToDraw.length; i++) {
+        const pt = pointsToDraw[i];
         const px = pt.x + offsetX;
         const py = pt.y + offsetY;
         const featherRadius = pt.radius;
@@ -107,7 +144,12 @@ export const FogCanvasRenderer: React.FC<Props> = memo(({
           continue;
         }
 
-        const prevPt = i > 0 ? activeHistory[i - 1] : null;
+        const prevPt =
+          i > 0
+            ? canIncrementalAppend
+              ? history[i - 1]
+              : pointsToDraw[i - 1]
+            : null;
 
         if (pt.type === 'reveal') {
           maskCtx.globalCompositeOperation = 'destination-out';
@@ -162,12 +204,29 @@ export const FogCanvasRenderer: React.FC<Props> = memo(({
         }
       }
     }
-  }, [fog.enabled, fog.history, targetWidth, targetHeight, offsetX, offsetY]);
 
-  // 3. Ultra-smooth GPU rendering loop (Animates clouds and performs 1 composite blit)
+    lastMaskSigRef.current = {
+      len: history.length,
+      firstPt,
+      w: targetWidth,
+      h: targetHeight,
+      ox: offsetX,
+      oy: offsetY,
+    };
+
+    // Immediately re-composite static fog in low-spec / non-animated mode when strokes update
+    if (!isAnimated && compositeNowRef.current) {
+      compositeNowRef.current();
+    }
+  }, [fog.enabled, fog.history, targetWidth, targetHeight, offsetX, offsetY, isAnimated]);
+
+  // 3. Smooth GPU rendering loop (Animates clouds and performs 1 composite blit)
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas || !fog.enabled) return;
+    if (!canvas || !fog.enabled) {
+      compositeNowRef.current = null;
+      return;
+    }
 
     const ctx = canvas.getContext('2d', { alpha: true });
     if (!ctx) return;
@@ -180,31 +239,9 @@ export const FogCanvasRenderer: React.FC<Props> = memo(({
     let isSubscribed = true;
     let accumDelta = 0;
 
-    const renderFrame = (timestamp: number) => {
-      if (!isSubscribed) return;
-
-      if (document.hidden) {
-        if (isAnimated) {
-          rafIdRef.current = requestAnimationFrame(renderFrame);
-        }
-        return;
-      }
-
-      const delta = timestamp - lastTimeRef.current;
-      lastTimeRef.current = timestamp;
-      accumDelta += delta;
-
-      // Frame cap: render at ~25 FPS (40ms interval) for maximum performance on older laptops
-      if (isAnimated && accumDelta < 38) {
-        rafIdRef.current = requestAnimationFrame(renderFrame);
-        return;
-      }
-
-      const frameDt = Math.min(accumDelta, 120) * 0.001;
-      accumDelta = 0;
-
+    const paintComposite = (frameDt: number) => {
       // Update texture scroll coordinates (wind simulation)
-      if (isAnimated) {
+      if (isAnimated && frameDt > 0) {
         animOffsetRef.current.x1 = (animOffsetRef.current.x1 + frameDt * 14) % 512;
         animOffsetRef.current.y1 = (animOffsetRef.current.y1 + frameDt * 7) % 512;
         animOffsetRef.current.x2 = (animOffsetRef.current.x2 - frameDt * 9 + 512) % 512;
@@ -265,6 +302,34 @@ export const FogCanvasRenderer: React.FC<Props> = memo(({
       }
 
       ctx.restore();
+    };
+
+    compositeNowRef.current = () => paintComposite(0);
+
+    const renderFrame = (timestamp: number) => {
+      if (!isSubscribed) return;
+
+      if (document.hidden) {
+        if (isAnimated) {
+          rafIdRef.current = requestAnimationFrame(renderFrame);
+        }
+        return;
+      }
+
+      const delta = timestamp - lastTimeRef.current;
+      lastTimeRef.current = timestamp;
+      accumDelta += delta;
+
+      // Frame cap: render at ~20 FPS (50ms interval) for better performance on older laptops
+      if (isAnimated && accumDelta < 50) {
+        rafIdRef.current = requestAnimationFrame(renderFrame);
+        return;
+      }
+
+      const frameDt = Math.min(accumDelta, 120) * 0.001;
+      accumDelta = 0;
+
+      paintComposite(frameDt);
 
       if (isAnimated) {
         rafIdRef.current = requestAnimationFrame(renderFrame);
@@ -274,11 +339,12 @@ export const FogCanvasRenderer: React.FC<Props> = memo(({
     if (isAnimated) {
       rafIdRef.current = requestAnimationFrame(renderFrame);
     } else {
-      renderFrame(0);
+      paintComposite(0);
     }
 
     return () => {
       isSubscribed = false;
+      compositeNowRef.current = null;
       if (rafIdRef.current) {
         cancelAnimationFrame(rafIdRef.current);
       }

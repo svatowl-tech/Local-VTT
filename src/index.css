@@ -68,7 +68,7 @@ button {
   backdrop-filter: blur(10px);
 }
 
-/* HIGH-PERFORMANCE LOW-SPEC MODE FOR OLDER GPUS (e.g. GeForce 320M / Core 2 Duo) */
+/* HIGH-PERFORMANCE LOW-SPEC MODE FOR OLDER GPUS (e.g. GeForce 320M / Core 2 Duo / Linux WebKitGTK) */
 html.low-spec-mode .backdrop-blur-md,
 html.low-spec-mode .backdrop-blur-sm,
 html.low-spec-mode .backdrop-blur-lg,
@@ -77,6 +77,29 @@ html.low-spec-mode .backdrop-blur-2xl,
 html.low-spec-mode .backdrop-blur {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
+}
+
+html.low-spec-mode .transform-gpu {
+  transform: none;
+  will-change: auto;
+}
+
+html.low-spec-mode .shadow-2xl,
+html.low-spec-mode .shadow-xl,
+html.low-spec-mode .shadow-lg {
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+
+html.low-spec-mode .blur-xl,
+html.low-spec-mode .blur-2xl,
+html.low-spec-mode .blur-3xl {
+  filter: none;
+}
+
+html.low-spec-mode .animate-pulse,
+html.low-spec-mode .animate-ping,
+html.low-spec-mode .animate-bounce {
+  animation: none;
 }
 
 body {

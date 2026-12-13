@@ -1,4 +1,4 @@
-import React, { useRef, useState, useEffect, useCallback, memo } from 'react';
+import React, { useRef, useState, useEffect, useCallback, useMemo, memo } from 'react';
 import {
   MapItem,
   CameraFrame,
@@ -190,20 +190,35 @@ export const MiroCanvas: React.FC<Props> = memo(({
     }
   }, []);
 
-  // Zoom with mouse wheel
+  // Zoom with mouse wheel (RAF-batched to avoid redundant React renders on trackpads)
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
 
+    let pendingZoomMultiplier = 1;
+    let wheelRafId: number | null = null;
+
     const handleWheel = (e: WheelEvent) => {
       e.preventDefault();
       const zoomFactor = e.deltaY < 0 ? 1.08 : 0.92;
-      setZoom((z) => Math.min(Math.max(z * zoomFactor, 0.15), 3.0));
+      pendingZoomMultiplier *= zoomFactor;
+
+      if (wheelRafId === null) {
+        wheelRafId = requestAnimationFrame(() => {
+          const factor = pendingZoomMultiplier;
+          pendingZoomMultiplier = 1;
+          wheelRafId = null;
+          setZoom((z) => Math.min(Math.max(z * factor, 0.15), 3.0));
+        });
+      }
     };
 
     el.addEventListener('wheel', handleWheel, { passive: false });
     return () => {
       el.removeEventListener('wheel', handleWheel);
+      if (wheelRafId !== null) {
+        cancelAnimationFrame(wheelRafId);
+      }
     };
   }, []);
 
@@ -679,11 +694,11 @@ export const MiroCanvas: React.FC<Props> = memo(({
     cameraStartFrameRef.current = { ...camera };
   };
 
-  // Group maps by assigned layer
-  const backgroundMaps = filterMapsByObjectLayer(maps, 'background');
-  const propsMaps = filterMapsByObjectLayer(maps, 'props');
-  const overheadMaps = filterMapsByObjectLayer(maps, 'overhead');
-  const aboveFogMaps = filterMapsByObjectLayer(maps, 'above-fog');
+  // Group maps by assigned layer (memoized so pan/zoom renders don't re-filter arrays)
+  const backgroundMaps = useMemo(() => filterMapsByObjectLayer(maps, 'background'), [maps]);
+  const propsMaps = useMemo(() => filterMapsByObjectLayer(maps, 'props'), [maps]);
+  const overheadMaps = useMemo(() => filterMapsByObjectLayer(maps, 'overhead'), [maps]);
+  const aboveFogMaps = useMemo(() => filterMapsByObjectLayer(maps, 'above-fog'), [maps]);
 
   // Dynamic Layer Z-Indices from layersConfig
   const mapsZIndex = getLayerZIndex('maps', layersConfig);
@@ -855,6 +870,10 @@ export const MiroCanvas: React.FC<Props> = memo(({
     }
   };
 
+  const isLowSpecRender = systemSpecsService.getSpecs().lowSpecModeActive;
+  const canvasBounds = isLowSpecRender ? 2048 : 3600;
+  const canvasOffset = canvasBounds / 2;
+
   return (
     <div
       ref={containerRef}
@@ -957,10 +976,10 @@ export const MiroCanvas: React.FC<Props> = memo(({
           <div
             className="absolute pointer-events-none"
             style={{
-              width: `${systemSpecsService.getSpecs().lowSpecModeActive ? 2560 : 3600}px`,
-              height: `${systemSpecsService.getSpecs().lowSpecModeActive ? 2560 : 3600}px`,
-              left: `-${systemSpecsService.getSpecs().lowSpecModeActive ? 1280 : 1800}px`,
-              top: `-${systemSpecsService.getSpecs().lowSpecModeActive ? 1280 : 1800}px`,
+              width: `${canvasBounds}px`,
+              height: `${canvasBounds}px`,
+              left: `-${canvasOffset}px`,
+              top: `-${canvasOffset}px`,
               zIndex: gridZIndex,
               opacity: gridOpacity,
             }}
@@ -978,10 +997,10 @@ export const MiroCanvas: React.FC<Props> = memo(({
             <DrawingCanvasLayer
               drawings={drawings}
               currentStroke={currentStroke}
-              width={systemSpecsService.getSpecs().lowSpecModeActive ? 2560 : 3600}
-              height={systemSpecsService.getSpecs().lowSpecModeActive ? 2560 : 3600}
-              offsetX={systemSpecsService.getSpecs().lowSpecModeActive ? 1280 : 1800}
-              offsetY={systemSpecsService.getSpecs().lowSpecModeActive ? 1280 : 1800}
+              width={canvasBounds}
+              height={canvasBounds}
+              offsetX={canvasOffset}
+              offsetY={canvasOffset}
             />
           </div>
         )}
@@ -994,10 +1013,10 @@ export const MiroCanvas: React.FC<Props> = memo(({
           >
             <AnimatedEffectsLayer
               effects={animatedEffects}
-              width={systemSpecsService.getSpecs().lowSpecModeActive ? 2560 : 3600}
-              height={systemSpecsService.getSpecs().lowSpecModeActive ? 2560 : 3600}
-              offsetX={systemSpecsService.getSpecs().lowSpecModeActive ? 1280 : 1800}
-              offsetY={systemSpecsService.getSpecs().lowSpecModeActive ? 1280 : 1800}
+              width={canvasBounds}
+              height={canvasBounds}
+              offsetX={canvasOffset}
+              offsetY={canvasOffset}
               isMaster={true}
               onRemoveEffect={onRemoveAnimatedEffect}
             />
@@ -1035,20 +1054,20 @@ export const MiroCanvas: React.FC<Props> = memo(({
           <div
             className="absolute pointer-events-none"
             style={{
-              width: `${systemSpecsService.getSpecs().lowSpecModeActive ? 2560 : 3600}px`,
-              height: `${systemSpecsService.getSpecs().lowSpecModeActive ? 2560 : 3600}px`,
-              left: `-${systemSpecsService.getSpecs().lowSpecModeActive ? 1280 : 1800}px`,
-              top: `-${systemSpecsService.getSpecs().lowSpecModeActive ? 1280 : 1800}px`,
+              width: `${canvasBounds}px`,
+              height: `${canvasBounds}px`,
+              left: `-${canvasOffset}px`,
+              top: `-${canvasOffset}px`,
               zIndex: fogZIndex,
               opacity: fogOpacity,
             }}
           >
             <FogCanvasRenderer
               fog={fog}
-              width={systemSpecsService.getSpecs().lowSpecModeActive ? 2560 : 3600}
-              height={systemSpecsService.getSpecs().lowSpecModeActive ? 2560 : 3600}
-              offsetX={systemSpecsService.getSpecs().lowSpecModeActive ? 1280 : 1800}
-              offsetY={systemSpecsService.getSpecs().lowSpecModeActive ? 1280 : 1800}
+              width={canvasBounds}
+              height={canvasBounds}
+              offsetX={canvasOffset}
+              offsetY={canvasOffset}
               className="w-full h-full"
               isMasterPreview={true}
             />

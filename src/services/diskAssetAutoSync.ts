@@ -1,7 +1,7 @@
 import { MapItem, AudioPlaylist, SoundEffect } from '../types';
 import { audioEngine } from './audioEngine';
 import { worldLoreService, DEFAULT_WORLDS } from './worldLoreService';
-import { checkIsTauri } from '../utils/apiUrlHelper';
+import { checkIsTauri, isStandaloneTauriRuntime } from '../utils/apiUrlHelper';
 import { wsSyncClient } from './wsSyncClient';
 import {
   scanDiskAssetDirectory,
@@ -97,14 +97,19 @@ class DiskAssetAutoSyncService {
     this.mapsUpdateCallback = mapsCb;
     if (propsCb) this.propsUpdateCallback = propsCb;
 
-    // On remote Umbrel browsers (without local handle), immediately populate catalog from server disk on startup
+    // On remote Umbrel browsers (without local handle), immediately populate catalog from server disk on startup.
+    // On standalone Tauri desktop without a bound folder, defer scanning until user binds/triggers sync.
     if (typeof window !== 'undefined' && !this.initialServerSyncTriggered) {
       this.initialServerSyncTriggered = true;
-      setTimeout(() => {
-        if (!this.isSyncing) {
-          this.manualSync().catch(() => {});
-        }
-      }, 300);
+      const shouldAutoSyncOnBoot =
+        !isStandaloneTauriRuntime() || Boolean(localStorage.getItem('aethermap_tauri_folder_path'));
+      if (shouldAutoSyncOnBoot) {
+        setTimeout(() => {
+          if (!this.isSyncing && !this.localFolderConnected) {
+            this.manualSync().catch(() => {});
+          }
+        }, 500);
+      }
     }
   }
 

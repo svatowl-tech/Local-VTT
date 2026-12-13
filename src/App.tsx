@@ -1,24 +1,25 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import { useTabletopSync } from './hooks/useTabletopSync';
 import { WindowSwitcherBar } from './components/WindowSwitcherBar';
 import { BrowserTabBar } from './components/BrowserTabBar';
 import { MasterDashboard } from './components/MasterDashboard';
-import { PlayerView } from './components/PlayerView';
-import { MapSelectorModal } from './components/MapSelectorModal';
-import { CustomMapUploadModal } from './components/CustomMapUploadModal';
-import { GridOverlayConfigModal } from './components/GridOverlayConfigModal';
-import { AudioPlayerModal } from './components/AudioPlayerModal';
-import { SfxSoundboardPanel } from './components/SfxSoundboardPanel';
-import { InitiativeModal } from './components/InitiativeModal';
-import { LayersManagementModal } from './components/LayersManagementModal';
-import { ObjectLayerBindingModal } from './components/ObjectLayerBindingModal';
-import { UnifiedAssetFolderModal } from './components/UnifiedAssetFolderModal';
-import { MapVaultModal } from './components/MapVaultModal';
-import { SaveTabToVaultModal } from './components/SaveTabToVaultModal';
-import { DevConsoleModal } from './components/DevConsoleModal';
 import { UpdateNotificationToast } from './components/UpdateNotificationToast';
-import { MobileRemoteDeck } from './components/remote/MobileRemoteDeck';
-import { ViewMode, MapItem, TabletopSessionState, MapVaultItem } from './types';
+import { ViewMode, MapItem, TabletopSessionState } from './types';
+
+const PlayerView = lazy(() => import('./components/PlayerView').then((m) => ({ default: m.PlayerView })));
+const MobileRemoteDeck = lazy(() => import('./components/remote/MobileRemoteDeck').then((m) => ({ default: m.MobileRemoteDeck })));
+const MapSelectorModal = lazy(() => import('./components/MapSelectorModal').then((m) => ({ default: m.MapSelectorModal })));
+const CustomMapUploadModal = lazy(() => import('./components/CustomMapUploadModal').then((m) => ({ default: m.CustomMapUploadModal })));
+const GridOverlayConfigModal = lazy(() => import('./components/GridOverlayConfigModal').then((m) => ({ default: m.GridOverlayConfigModal })));
+const AudioPlayerModal = lazy(() => import('./components/AudioPlayerModal').then((m) => ({ default: m.AudioPlayerModal })));
+const SfxSoundboardPanel = lazy(() => import('./components/SfxSoundboardPanel').then((m) => ({ default: m.SfxSoundboardPanel })));
+const InitiativeModal = lazy(() => import('./components/InitiativeModal').then((m) => ({ default: m.InitiativeModal })));
+const LayersManagementModal = lazy(() => import('./components/LayersManagementModal').then((m) => ({ default: m.LayersManagementModal })));
+const ObjectLayerBindingModal = lazy(() => import('./components/ObjectLayerBindingModal').then((m) => ({ default: m.ObjectLayerBindingModal })));
+const UnifiedAssetFolderModal = lazy(() => import('./components/UnifiedAssetFolderModal').then((m) => ({ default: m.UnifiedAssetFolderModal })));
+const MapVaultModal = lazy(() => import('./components/MapVaultModal').then((m) => ({ default: m.MapVaultModal })));
+const SaveTabToVaultModal = lazy(() => import('./components/SaveTabToVaultModal').then((m) => ({ default: m.SaveTabToVaultModal })));
+const DevConsoleModal = lazy(() => import('./components/DevConsoleModal').then((m) => ({ default: m.DevConsoleModal })));
 import {
   addMapToWorkspace,
   removeMapFromWorkspace,
@@ -196,8 +197,29 @@ export default function App() {
     };
   }, [isStandalonePlayer, isMobileRemote, viewMode]);
 
+  const openMapLibrary = useCallback(() => setIsMapModalOpen(true), []);
+  const openUploadModal = useCallback(() => setIsUploadModalOpen(true), []);
+  const openGridConfig = useCallback(() => setIsGridModalOpen(true), []);
+  const openLayersConfig = useCallback(() => setIsLayersModalOpen(true), []);
+  const openAudioPlayer = useCallback(() => setIsAudioModalOpen(true), []);
+  const openSfxSoundboard = useCallback(() => setIsSfxModalOpen(true), []);
+  const openInitiative = useCallback(() => setIsInitiativeModalOpen(true), []);
+  const openUnifiedAssets = useCallback(() => setIsUnifiedAssetsModalOpen(true), []);
+  const openVault = useCallback(() => setIsVaultModalOpen(true), []);
+  const openSaveTabToVault = useCallback(() => setIsSaveTabModalOpen(true), []);
+  const openDevConsole = useCallback(() => setIsDevConsoleOpen(true), []);
+
+  const handleUpdateMapsFromDashboard = useCallback(
+    (updated: MapItem[], activeId?: string | null) => setMaps(updated, activeId),
+    [setMaps]
+  );
+
   if (isStandalonePlayer) {
-    return <PlayerView session={session} />;
+    return (
+      <Suspense fallback={<div className="w-full h-screen bg-zinc-950" />}>
+        <PlayerView session={session} />
+      </Suspense>
+    );
   }
 
   if (loading || !session) {
@@ -244,13 +266,15 @@ export default function App() {
   if (isMobileRemote) {
     return (
       <>
-        <MobileRemoteDeck
-          session={session}
-          onTogglePlayerBlackout={togglePlayerBlackout}
-          onUpdatePlayerBlackout={setPlayerBlackout}
-          onImportMapItem={handleImportMapItemFromRemote}
-          onSwitchToDesktop={() => setRemoteModeOverride('desktop')}
-        />
+        <Suspense fallback={<div className="w-full h-screen bg-zinc-950" />}>
+          <MobileRemoteDeck
+            session={session}
+            onTogglePlayerBlackout={togglePlayerBlackout}
+            onUpdatePlayerBlackout={setPlayerBlackout}
+            onImportMapItem={handleImportMapItemFromRemote}
+            onSwitchToDesktop={() => setRemoteModeOverride('desktop')}
+          />
+        </Suspense>
         <UpdateNotificationToast />
       </>
     );
@@ -418,14 +442,14 @@ export default function App() {
         viewMode={viewMode}
         onViewModeChange={setViewMode}
         onOpenPlayerWindow={handleOpenPlayerWindow}
-        onOpenMapLibrary={() => setIsMapModalOpen(true)}
-        onOpenUploadModal={() => setIsUploadModalOpen(true)}
-        onOpenGridConfig={() => setIsGridModalOpen(true)}
-        onOpenLayersConfig={() => setIsLayersModalOpen(true)}
-        onOpenAudioPlayer={() => setIsAudioModalOpen(true)}
-        onOpenSfxSoundboard={() => setIsSfxModalOpen(true)}
-        onOpenInitiative={() => setIsInitiativeModalOpen(true)}
-        onOpenUnifiedAssets={() => setIsUnifiedAssetsModalOpen(true)}
+        onOpenMapLibrary={openMapLibrary}
+        onOpenUploadModal={openUploadModal}
+        onOpenGridConfig={openGridConfig}
+        onOpenLayersConfig={openLayersConfig}
+        onOpenAudioPlayer={openAudioPlayer}
+        onOpenSfxSoundboard={openSfxSoundboard}
+        onOpenInitiative={openInitiative}
+        onOpenUnifiedAssets={openUnifiedAssets}
         gridEnabled={session.grid.enabled}
         onToggleGrid={() => setGrid({ enabled: !session.grid.enabled })}
         isSynced={true}
@@ -433,7 +457,7 @@ export default function App() {
         playerBlackout={session.playerBlackout}
         onTogglePlayerBlackout={togglePlayerBlackout}
         diskSyncStatus={diskSyncStatus}
-        onOpenDevConsole={() => setIsDevConsoleOpen(true)}
+        onOpenDevConsole={openDevConsole}
       />
 
       {/* Browser Tab Bar for Multiple Prepared Scenes & Maps */}
@@ -449,10 +473,10 @@ export default function App() {
           onRenameTab={renameTab}
           onUpdateTabNotes={updateTabNotes}
           onUpdateTransitionConfig={setPlayerTransition}
-          onOpenMapCatalog={() => setIsMapModalOpen(true)}
-          onOpenUploadModal={() => setIsUploadModalOpen(true)}
-          onOpenVault={() => setIsVaultModalOpen(true)}
-          onSaveCurrentTabToVault={() => setIsSaveTabModalOpen(true)}
+          onOpenMapCatalog={openMapLibrary}
+          onOpenUploadModal={openUploadModal}
+          onOpenVault={openVault}
+          onSaveCurrentTabToVault={openSaveTabToVault}
         />
       )}
 
@@ -462,7 +486,7 @@ export default function App() {
           <MasterDashboard
             session={session}
             onUpdateCamera={setCamera}
-            onUpdateMaps={(updated, activeId) => setMaps(updated, activeId)}
+            onUpdateMaps={handleUpdateMapsFromDashboard}
             onUpdateMapItem={updateMapItem}
             onUpdateFog={setFog}
             onUpdateGrid={setGrid}
@@ -478,17 +502,17 @@ export default function App() {
             onRemoveAnimatedEffect={removeAnimatedEffect}
             onSyncLaserPointer={syncLaserPointer}
             onClearWorkspace={clearWorkspaceExceptMap}
-            onOpenMapLibrary={() => setIsMapModalOpen(true)}
-            onOpenUploadModal={() => setIsUploadModalOpen(true)}
-            onOpenGridConfig={() => setIsGridModalOpen(true)}
-            onOpenLayersConfig={() => setIsLayersModalOpen(true)}
-            onOpenObjectLayerBinding={(mapItem) => setSelectedObjectForLayer(mapItem)}
-            onOpenAudioPlayer={() => setIsAudioModalOpen(true)}
-            onOpenSfxSoundboard={() => setIsSfxModalOpen(true)}
-            onOpenInitiative={() => setIsInitiativeModalOpen(true)}
-            onOpenUnifiedAssets={() => setIsUnifiedAssetsModalOpen(true)}
-            onOpenVault={() => setIsVaultModalOpen(true)}
-            onOpenSaveTabToVault={() => setIsSaveTabModalOpen(true)}
+            onOpenMapLibrary={openMapLibrary}
+            onOpenUploadModal={openUploadModal}
+            onOpenGridConfig={openGridConfig}
+            onOpenLayersConfig={openLayersConfig}
+            onOpenObjectLayerBinding={setSelectedObjectForLayer}
+            onOpenAudioPlayer={openAudioPlayer}
+            onOpenSfxSoundboard={openSfxSoundboard}
+            onOpenInitiative={openInitiative}
+            onOpenUnifiedAssets={openUnifiedAssets}
+            onOpenVault={openVault}
+            onOpenSaveTabToVault={openSaveTabToVault}
             onOpenSubmapTab={handleOpenSubmapTab}
             vaultMapsCount={vaultMapsCount}
             onDuplicateMap={handleDuplicateMap}
@@ -501,115 +525,136 @@ export default function App() {
           />
         )}
 
-        {viewMode === 'player' && <PlayerView session={session} />}
+        {viewMode === 'player' && (
+          <Suspense fallback={<div className="w-full h-full bg-zinc-950" />}>
+            <PlayerView session={session} />
+          </Suspense>
+        )}
       </main>
 
-      {/* Dialog Modals */}
-      <MapSelectorModal
-        isOpen={isMapModalOpen}
-        onClose={() => setIsMapModalOpen(false)}
-        maps={session.maps}
-        activeMapId={session.activeMapId}
-        mapCategories={session.mapCategories}
-        onSelectActiveMap={handleSelectActiveMap}
-        onOpenUploadModal={() => setIsUploadModalOpen(true)}
-        onRemoveMap={handleRemoveMap}
-        onUpdateMapCategory={handleUpdateMapCategory}
-        onUpdateCategories={setMapCategories}
-      />
+      {/* Dialog Modals (Mounted & code-split lazily only when opened) */}
+      <Suspense fallback={null}>
+        {isMapModalOpen && (
+          <MapSelectorModal
+            isOpen={isMapModalOpen}
+            onClose={() => setIsMapModalOpen(false)}
+            maps={session.maps}
+            activeMapId={session.activeMapId}
+            mapCategories={session.mapCategories}
+            onSelectActiveMap={handleSelectActiveMap}
+            onOpenUploadModal={openUploadModal}
+            onRemoveMap={handleRemoveMap}
+            onUpdateMapCategory={handleUpdateMapCategory}
+            onUpdateCategories={setMapCategories}
+          />
+        )}
 
-      <CustomMapUploadModal
-        isOpen={isUploadModalOpen}
-        onClose={() => setIsUploadModalOpen(false)}
-        onMapUploaded={handleCustomMapUploaded}
-        categories={session.mapCategories}
-      />
+        {isUploadModalOpen && (
+          <CustomMapUploadModal
+            isOpen={isUploadModalOpen}
+            onClose={() => setIsUploadModalOpen(false)}
+            onMapUploaded={handleCustomMapUploaded}
+            categories={session.mapCategories}
+          />
+        )}
 
-      <GridOverlayConfigModal
-        isOpen={isGridModalOpen}
-        onClose={() => setIsGridModalOpen(false)}
-        grid={session.grid}
-        onUpdateGrid={setGrid}
-      />
+        {isGridModalOpen && (
+          <GridOverlayConfigModal
+            isOpen={isGridModalOpen}
+            onClose={() => setIsGridModalOpen(false)}
+            grid={session.grid}
+            onUpdateGrid={setGrid}
+          />
+        )}
 
-      <AudioPlayerModal
-        isOpen={isAudioModalOpen}
-        onClose={() => setIsAudioModalOpen(false)}
-        onOpenSfxSoundboard={() => setIsSfxModalOpen(true)}
-      />
+        {isAudioModalOpen && (
+          <AudioPlayerModal
+            isOpen={isAudioModalOpen}
+            onClose={() => setIsAudioModalOpen(false)}
+            onOpenSfxSoundboard={openSfxSoundboard}
+          />
+        )}
 
-      <SfxSoundboardPanel
-        isOpen={isSfxModalOpen}
-        onClose={() => setIsSfxModalOpen(false)}
-      />
+        {isSfxModalOpen && (
+          <SfxSoundboardPanel
+            isOpen={isSfxModalOpen}
+            onClose={() => setIsSfxModalOpen(false)}
+          />
+        )}
 
-      <InitiativeModal
-        isOpen={isInitiativeModalOpen}
-        onClose={() => setIsInitiativeModalOpen(false)}
-      />
+        {isInitiativeModalOpen && (
+          <InitiativeModal
+            isOpen={isInitiativeModalOpen}
+            onClose={() => setIsInitiativeModalOpen(false)}
+          />
+        )}
 
-      {/* Global Layer Hierarchy & Stack Modal */}
-      <LayersManagementModal
-        isOpen={isLayersModalOpen}
-        onClose={() => setIsLayersModalOpen(false)}
-        layersConfig={session.layersConfig}
-        onUpdateLayersConfig={setLayersConfig}
-        onUpdateLayerItem={updateLayerItem}
-        session={session}
-      />
+        {isLayersModalOpen && (
+          <LayersManagementModal
+            isOpen={isLayersModalOpen}
+            onClose={() => setIsLayersModalOpen(false)}
+            layersConfig={session.layersConfig}
+            onUpdateLayersConfig={setLayersConfig}
+            onUpdateLayerItem={updateLayerItem}
+            session={session}
+          />
+        )}
 
-      {/* Object Layer Binding Modal for Individual Map / Prop */}
-      <ObjectLayerBindingModal
-        isOpen={!!selectedObjectForLayer}
-        onClose={() => setSelectedObjectForLayer(null)}
-        mapItem={selectedObjectForLayer}
-        layersConfig={session.layersConfig}
-        onUpdateMapItem={updateMapItem}
-        onDuplicateMap={handleDuplicateMap}
-        onDeleteMap={(id) => {
-          handleRemoveMap(id);
-          setSelectedObjectForLayer(null);
-        }}
-        onOpenLayersConfig={() => setIsLayersModalOpen(true)}
-      />
+        {selectedObjectForLayer && (
+          <ObjectLayerBindingModal
+            isOpen={!!selectedObjectForLayer}
+            onClose={() => setSelectedObjectForLayer(null)}
+            mapItem={selectedObjectForLayer}
+            layersConfig={session.layersConfig}
+            onUpdateMapItem={updateMapItem}
+            onDuplicateMap={handleDuplicateMap}
+            onDeleteMap={(id) => {
+              handleRemoveMap(id);
+              setSelectedObjectForLayer(null);
+            }}
+            onOpenLayersConfig={openLayersConfig}
+          />
+        )}
 
-      {/* Unified Local Disk Asset Folder Modal */}
-      <UnifiedAssetFolderModal
-        isOpen={isUnifiedAssetsModalOpen}
-        onClose={() => setIsUnifiedAssetsModalOpen(false)}
-        session={session}
-        onUpdateMaps={(maps) => setMaps(maps, session.activeMapId || maps[0]?.id || null)}
-        onUpdateCategories={setMapCategories}
-      />
+        {isUnifiedAssetsModalOpen && (
+          <UnifiedAssetFolderModal
+            isOpen={isUnifiedAssetsModalOpen}
+            onClose={() => setIsUnifiedAssetsModalOpen(false)}
+            session={session}
+            onUpdateMaps={(maps) => setMaps(maps, session.activeMapId || maps[0]?.id || null)}
+            onUpdateCategories={setMapCategories}
+          />
+        )}
 
-      {/* Map Vault / Ready-Made Maps Repository Modal */}
-      <MapVaultModal
-        isOpen={isVaultModalOpen}
-        onClose={() => setIsVaultModalOpen(false)}
-        onOpenAsTab={(vaultItem) => openTabFromVault(vaultItem)}
-        onPlacePortalOnMap={(vaultItem) => placeVaultPortalOnMap(vaultItem)}
-        onOpenSaveCurrentTab={() => setIsSaveTabModalOpen(true)}
-      />
+        {isVaultModalOpen && (
+          <MapVaultModal
+            isOpen={isVaultModalOpen}
+            onClose={() => setIsVaultModalOpen(false)}
+            onOpenAsTab={(vaultItem) => openTabFromVault(vaultItem)}
+            onPlacePortalOnMap={(vaultItem) => placeVaultPortalOnMap(vaultItem)}
+            onOpenSaveCurrentTab={openSaveTabToVault}
+          />
+        )}
 
-      {/* Save Tab to Vault Modal */}
-      {activeWorkspaceTab && (
-        <SaveTabToVaultModal
-          isOpen={isSaveTabModalOpen}
-          onClose={() => setIsSaveTabModalOpen(false)}
-          currentTab={activeWorkspaceTab}
-          session={session}
-          onSaved={(savedItem) => {
-            // Re-render / update count
-            setVaultMapsCount(mapVaultService.getAllItems().length);
-          }}
-        />
-      )}
+        {isSaveTabModalOpen && activeWorkspaceTab && (
+          <SaveTabToVaultModal
+            isOpen={isSaveTabModalOpen}
+            onClose={() => setIsSaveTabModalOpen(false)}
+            currentTab={activeWorkspaceTab}
+            session={session}
+            onSaved={() => {
+              setVaultMapsCount(mapVaultService.getAllItems().length);
+            }}
+          />
+        )}
 
-      {/* Developer Console & System Diagnostics Modal */}
-      <DevConsoleModal
-        isOpen={isDevConsoleOpen}
-        onClose={() => setIsDevConsoleOpen(false)}
-      />
+        {isDevConsoleOpen && (
+          <DevConsoleModal
+            isOpen={isDevConsoleOpen}
+            onClose={() => setIsDevConsoleOpen(false)}
+          />
+        )}
+      </Suspense>
 
       {/* Non-blocking GitHub Release & Auto-Update Toast (Master UI only) */}
       {viewMode === 'master' && <UpdateNotificationToast />}

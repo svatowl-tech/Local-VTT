@@ -1,28 +1,50 @@
 import { getIDBMediaUrl } from './db';
 import { mapLibraryCatalog } from './mapLibraryCatalog';
-import { resolveApiUrl } from '../utils/apiUrlHelper';
+import { resolveApiUrl, isStandaloneTauriRuntime } from '../utils/apiUrlHelper';
 
 // In-memory cache for resolved Blob object URLs to avoid continuous IDB reads and memory leaks
-// Bounded LRU cache size (max 40 entries) to prevent 2GB RAM exhaustion
+// Bounded LRU cache size (max 40 entries) to prevent RAM exhaustion on low-spec laptops
 const MAX_CACHED_MEDIA = 40;
 const urlCache = new Map<string, string>();
 const pendingPromises = new Map<string, Promise<string | null>>();
 
 function evictOldestIfNeeded(): void {
-  if (urlCache.size <= MAX_CACHED_MEDIA) return;
-  // Get first key (oldest in insertion order)
-  const oldestKey = urlCache.keys().next().value;
-  if (!oldestKey) return;
-  
-  const oldUrl = urlCache.get(oldestKey);
-  if (oldUrl && oldUrl.startsWith('blob:')) {
-    try {
-      URL.revokeObjectURL(oldUrl);
-    } catch {
-      // ignore
+  while (urlCache.size > MAX_CACHED_MEDIA) {
+    const oldestKey = urlCache.keys().next().value;
+    if (!oldestKey) break;
+
+    const oldUrl = urlCache.get(oldestKey);
+    urlCache.delete(oldestKey);
+
+    // Only revoke blob URL if no remaining cache key references it
+    if (oldUrl && oldUrl.startsWith('blob:')) {
+      let stillReferenced = false;
+      for (const val of urlCache.values()) {
+        if (val === oldUrl) {
+          stillReferenced = true;
+          break;
+        }
+      }
+      if (!stillReferenced) {
+        try {
+          URL.revokeObjectURL(oldUrl);
+        } catch {
+          // ignore
+        }
+      }
     }
   }
-  urlCache.delete(oldestKey);
+}
+
+function setCacheEntries(keys: string[], url: string): void {
+  for (const key of keys) {
+    if (!key) continue;
+    if (urlCache.has(key)) {
+      urlCache.delete(key);
+    }
+    urlCache.set(key, url);
+  }
+  evictOldestIfNeeded();
 }
 
 /**
@@ -31,7 +53,7 @@ function evictOldestIfNeeded(): void {
  */
 export async function getCachedMediaUrl(mapId: string, rawUrl: string): Promise<string> {
   if (!rawUrl) {
-    return resolveApiUrl(`/api/media/${mapId}`);
+    return isStandaloneTauriRuntime() ? '' : resolveApiUrl(`/api/media/${mapId}`);
   }
 
   // If raw URL is a direct web/HTTP or data URL, return immediately
@@ -45,18 +67,23 @@ export async function getCachedMediaUrl(mapId: string, rawUrl: string): Promise<
 
   const cleanKey = rawUrl.startsWith('idb://') ? rawUrl.replace('idb://', '') : mapId;
 
-  // Check in-memory cache for current window
+  // Check in-memory cache for current window (refresh LRU order on hit)
   if (urlCache.has(cleanKey)) {
-    return urlCache.get(cleanKey)!;
+    const hit = urlCache.get(cleanKey)!;
+    urlCache.delete(cleanKey);
+    urlCache.set(cleanKey, hit);
+    return hit;
   }
   if (urlCache.has(mapId)) {
-    return urlCache.get(mapId)!;
+    const hit = urlCache.get(mapId)!;
+    urlCache.delete(mapId);
+    urlCache.set(mapId, hit);
+    return hit;
   }
 
   // If rawUrl is already a blob: URL and it's present, return it and cache
   if (rawUrl.startsWith('blob:')) {
-    urlCache.set(cleanKey, rawUrl);
-    urlCache.set(mapId, rawUrl);
+    setCacheEntries([cleanKey, mapId], rawUrl);
     return rawUrl;
   }
 
@@ -71,8 +98,7 @@ export async function getCachedMediaUrl(mapId: string, rawUrl: string): Promise<
       // Priority 1: Check local IndexedDB storage in this window's origin
       const blobUrl = await getIDBMediaUrl(cleanKey);
       if (blobUrl) {
-        urlCache.set(cleanKey, blobUrl);
-        urlCache.set(mapId, blobUrl);
+        setCacheEntries([cleanKey, mapId], blobUrl);
         return blobUrl;
       }
 
@@ -80,8 +106,7 @@ export async function getCachedMediaUrl(mapId: string, rawUrl: string): Promise<
       if (mapId && mapId !== cleanKey) {
         const fallbackBlob = await getIDBMediaUrl(mapId);
         if (fallbackBlob) {
-          urlCache.set(cleanKey, fallbackBlob);
-          urlCache.set(mapId, fallbackBlob);
+          setCacheEntries([cleanKey, mapId], fallbackBlob);
           return fallbackBlob;
         }
       }
@@ -94,24 +119,26 @@ export async function getCachedMediaUrl(mapId: string, rawUrl: string): Promise<
       const file = await mapLibraryCatalog.getFileForMap({ id: mapId } as any);
       if (file) {
         const newBlobUrl = URL.createObjectURL(file);
-        urlCache.set(cleanKey, newBlobUrl);
-        urlCache.set(mapId, newBlobUrl);
+        setCacheEntries([cleanKey, mapId], newBlobUrl);
         return newBlobUrl;
       }
     } catch {
       // ignore
     }
 
-    // Priority 3: Fallback to backend media stream endpoint if running
-    const backendMediaUrl = resolveApiUrl(`/api/media/${cleanKey}`);
-    try {
-      const checkRes = await fetch(backendMediaUrl, { method: 'HEAD' });
-      if (checkRes.ok && checkRes.headers.get('content-type')?.includes('image') || checkRes.headers.get('content-type')?.includes('video')) {
-        urlCache.set(cleanKey, backendMediaUrl);
-        return backendMediaUrl;
+    // Priority 3: Fallback to backend media stream endpoint if running (skip in standalone desktop runtime)
+    if (!isStandaloneTauriRuntime()) {
+      const backendMediaUrl = resolveApiUrl(`/api/media/${cleanKey}`);
+      try {
+        const checkRes = await fetch(backendMediaUrl, { method: 'HEAD' });
+        const contentType = checkRes.headers.get('content-type') || '';
+        if (checkRes.ok && (contentType.includes('image') || contentType.includes('video'))) {
+          setCacheEntries([cleanKey], backendMediaUrl);
+          return backendMediaUrl;
+        }
+      } catch {
+        // ignore
       }
-    } catch {
-      // ignore
     }
 
     // Priority 4: Return rawUrl if non-empty
@@ -119,7 +146,7 @@ export async function getCachedMediaUrl(mapId: string, rawUrl: string): Promise<
       return rawUrl;
     }
 
-    return resolveApiUrl(`/api/media/${cleanKey}`);
+    return isStandaloneTauriRuntime() ? '' : resolveApiUrl(`/api/media/${cleanKey}`);
   })();
 
   pendingPromises.set(cleanKey, fetchPromise);
@@ -136,8 +163,7 @@ export async function getCachedMediaUrl(mapId: string, rawUrl: string): Promise<
  * Register a newly created object URL in cache
  */
 export function registerCachedMediaUrl(key: string, url: string): void {
-  evictOldestIfNeeded();
-  urlCache.set(key, url);
+  setCacheEntries([key], url);
 }
 
 /**

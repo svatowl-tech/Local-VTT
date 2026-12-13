@@ -1,24 +1,25 @@
-import React, { useState, useEffect, useCallback, memo } from 'react';
+import React, { useState, useEffect, useCallback, memo, lazy, Suspense } from 'react';
 import { MiroCanvas } from './MiroCanvas';
 import { PhotoshopToolbar } from './PhotoshopToolbar';
 import { MasterTopDock, OpenPanelsState } from './MasterTopDock';
-import { CameraControlsPanel } from './CameraControlsPanel';
-import { FogOfWarPanel } from './FogOfWarPanel';
-import { PlayerCurtainPanel } from './PlayerCurtainPanel';
 import { MiniAudioDock } from './MiniAudioDock';
-import { InitiativeDashboardWidget } from './InitiativeDashboardWidget';
 import { DraggableResizablePanel } from './DraggableResizablePanel';
-import { SimsBuildModePanel } from './SimsBuildModePanel';
-import { MasterCompendiumPanel } from './systems/MasterCompendiumPanel';
-import { MasterLoreWikiPanel } from './lore/MasterLoreWikiPanel';
-import { CampaignTrackerPanel } from './CampaignTrackerPanel';
 import { WorldLoreItem } from '../types/worldLoreTypes';
-import { DungeonGeneratorPanel } from './DungeonGeneratorPanel';
 import { ToolSettingsFlyout } from './ToolSettingsFlyout';
 import { initiativeEngine } from '../services/initiativeEngine';
 import { createMonsterTokenItem } from '../utils/cardImportHelper';
 import { resolveFoundryImageUrl } from '../utils/foundryImageResolver';
 import { MonsterRawData } from '../types/generatorTypes';
+
+const CameraControlsPanel = lazy(() => import('./CameraControlsPanel').then((m) => ({ default: m.CameraControlsPanel })));
+const FogOfWarPanel = lazy(() => import('./FogOfWarPanel').then((m) => ({ default: m.FogOfWarPanel })));
+const PlayerCurtainPanel = lazy(() => import('./PlayerCurtainPanel').then((m) => ({ default: m.PlayerCurtainPanel })));
+const InitiativeDashboardWidget = lazy(() => import('./InitiativeDashboardWidget').then((m) => ({ default: m.InitiativeDashboardWidget })));
+const SimsBuildModePanel = lazy(() => import('./SimsBuildModePanel').then((m) => ({ default: m.SimsBuildModePanel })));
+const MasterCompendiumPanel = lazy(() => import('./systems/MasterCompendiumPanel').then((m) => ({ default: m.MasterCompendiumPanel })));
+const MasterLoreWikiPanel = lazy(() => import('./lore/MasterLoreWikiPanel').then((m) => ({ default: m.MasterLoreWikiPanel })));
+const CampaignTrackerPanel = lazy(() => import('./CampaignTrackerPanel').then((m) => ({ default: m.CampaignTrackerPanel })));
+const DungeonGeneratorPanel = lazy(() => import('./DungeonGeneratorPanel').then((m) => ({ default: m.DungeonGeneratorPanel })));
 import {
   TabletopSessionState,
   CameraFrame,
@@ -194,6 +195,14 @@ export const MasterDashboard: React.FC<Props> = memo(({
   const handleSelectMap = useCallback((mapId: string) => {
     onUpdateMaps(session.maps, mapId);
   }, [session.maps, onUpdateMaps]);
+
+  const handleUpdateMapsOnly = useCallback((updated: MapItem[]) => {
+    onUpdateMaps(updated);
+  }, [onUpdateMaps]);
+
+  const handleCloseToolFlyout = useCallback(() => {
+    setActiveTool('select');
+  }, []);
 
   const handleAddFogPoint = useCallback((pt: FogPoint) => {
     const updatedHistory = [...session.fog.history, pt];
@@ -608,7 +617,7 @@ export const MasterDashboard: React.FC<Props> = memo(({
             layersConfig={session.layersConfig}
             toolSettings={toolSettings}
             onUpdateCamera={onUpdateCamera}
-            onUpdateMaps={(updated) => onUpdateMaps(updated)}
+            onUpdateMaps={handleUpdateMapsOnly}
             onSelectMap={handleSelectMap}
             onOpenLayerSettings={onOpenObjectLayerBinding}
             onQuickUpdateMapItem={onUpdateMapItem}
@@ -640,7 +649,7 @@ export const MasterDashboard: React.FC<Props> = memo(({
               onUpdateToolSettings={handleUpdateToolSettings}
               onClearDrawings={onClearDrawings}
               onClearSpellTemplates={onClearSpellTemplates}
-              onClose={() => setActiveTool('select')}
+              onClose={handleCloseToolFlyout}
             />
           </div>
 
@@ -691,206 +700,241 @@ export const MasterDashboard: React.FC<Props> = memo(({
 
 
         {openPanels.dungeon && (
-          <DungeonGeneratorPanel
-            onClose={() => handleTogglePanel('dungeon')}
-            onImportDungeon={(mapItem) => {
-              const spawnX = session.camera ? Math.round(session.camera.x) : 0;
-              const spawnY = session.camera ? Math.round(session.camera.y) : 0;
-              const adjustedMapItem = {
-                ...mapItem,
-                position: {
-                  x: spawnX + (mapItem.position?.x || 0),
-                  y: spawnY + (mapItem.position?.y || 0)
-                }
-              };
-              onUpdateMaps([...session.maps, adjustedMapItem], adjustedMapItem.id);
-            }}
-            onImportMultipleMaps={(mapItems) => {
-              if (!mapItems || mapItems.length === 0) return;
-              const spawnX = session.camera ? Math.round(session.camera.x) : 0;
-              const spawnY = session.camera ? Math.round(session.camera.y) : 0;
-              const adjustedMaps = mapItems.map((m) => ({
-                ...m,
-                position: {
-                  x: spawnX + (m.position?.x || 0),
-                  y: spawnY + (m.position?.y || 0)
-                }
-              }));
-              onUpdateMaps([...session.maps, ...adjustedMaps], adjustedMaps[0]?.id || session.activeMapId);
-            }}
-          />
+          <Suspense fallback={null}>
+            <DungeonGeneratorPanel
+              onClose={() => handleTogglePanel('dungeon')}
+              onImportDungeon={(mapItem) => {
+                const spawnX = session.camera ? Math.round(session.camera.x) : 0;
+                const spawnY = session.camera ? Math.round(session.camera.y) : 0;
+                const adjustedMapItem = {
+                  ...mapItem,
+                  position: {
+                    x: spawnX + (mapItem.position?.x || 0),
+                    y: spawnY + (mapItem.position?.y || 0)
+                  }
+                };
+                onUpdateMaps([...session.maps, adjustedMapItem], adjustedMapItem.id);
+              }}
+              onImportMultipleMaps={(mapItems) => {
+                if (!mapItems || mapItems.length === 0) return;
+                const spawnX = session.camera ? Math.round(session.camera.x) : 0;
+                const spawnY = session.camera ? Math.round(session.camera.y) : 0;
+                const adjustedMaps = mapItems.map((m) => ({
+                  ...m,
+                  position: {
+                    x: spawnX + (m.position?.x || 0),
+                    y: spawnY + (m.position?.y || 0)
+                  }
+                }));
+                onUpdateMaps([...session.maps, ...adjustedMaps], adjustedMaps[0]?.id || session.activeMapId);
+              }}
+            />
+          </Suspense>
         )}
-        {/* 3. Floating Panel: ⚔️ Бой / Очередь Инициативы */}
-        <DraggableResizablePanel
-          id="panel_initiative"
-          isOpen={openPanels.initiative}
-          onClose={() => handleTogglePanel('initiative')}
-          handleTitle="Очередь инициативы (Бой)"
-          handleIcon={<Swords className="w-3.5 h-3.5" />}
-          defaultPosition={{ x: 260, y: 70 }}
-          defaultSize={{ width: 360, height: 420 }}
-          minWidth={300}
-          minHeight={200}
-          zIndex={35}
-        >
-          <InitiativeDashboardWidget
-            onOpenFullModal={onOpenInitiative || (() => {})}
-          />
-        </DraggableResizablePanel>
 
-        {/* 4. Floating Panel: 📦 Каталог Объектов (Sims) */}
-        <DraggableResizablePanel
-          id="panel_sims_catalog"
-          isOpen={openPanels.sims}
-          onClose={() => handleTogglePanel('sims')}
-          handleTitle="Каталог объектов и декораций"
-          handleIcon={<Package className="w-3.5 h-3.5" />}
-          defaultPosition={{ x: 140, y: 460 }}
-          defaultSize={{ width: 780, height: 320 }}
-          minWidth={380}
-          minHeight={180}
-          zIndex={36}
-          noPadding={true}
-        >
-          <SimsBuildModePanel
-            sessionMaps={session.maps}
-            onPlaceProp={handlePlacePropFromSimsPanel}
-            onOpenUploadModal={onOpenUploadModal}
-            onOpenUnifiedAssets={onOpenUnifiedAssets}
-          />
-        </DraggableResizablePanel>
+        {/* 3. Floating Panel: Очередь Инициативы */}
+        {openPanels.initiative && (
+          <DraggableResizablePanel
+            id="panel_initiative"
+            isOpen={openPanels.initiative}
+            onClose={() => handleTogglePanel('initiative')}
+            handleTitle="Очередь инициативы (Бой)"
+            handleIcon={<Swords className="w-3.5 h-3.5" />}
+            defaultPosition={{ x: 260, y: 70 }}
+            defaultSize={{ width: 360, height: 420 }}
+            minWidth={300}
+            minHeight={200}
+            zIndex={35}
+          >
+            <Suspense fallback={<div className="p-4 text-xs text-zinc-400">Загрузка...</div>}>
+              <InitiativeDashboardWidget
+                onOpenFullModal={onOpenInitiative || (() => {})}
+              />
+            </Suspense>
+          </DraggableResizablePanel>
+        )}
 
-        {/* 5. Floating Panel (Split 1/3): 📺 Управление Камерой */}
-        <DraggableResizablePanel
-          id="panel_camera_controls"
-          isOpen={openPanels.camera}
-          onClose={() => handleTogglePanel('camera')}
-          handleTitle="Управление камерой игроков"
-          handleIcon={<Tv className="w-3.5 h-3.5" />}
-          defaultPosition={{ x: 860, y: 70 }}
-          defaultSize={{ width: 340, height: 320 }}
-          minWidth={280}
-          minHeight={160}
-          zIndex={32}
-        >
-          <CameraControlsPanel
-            camera={session.camera}
-            activeMap={activeMap}
-            grid={session.grid}
-            onUpdateCamera={onUpdateCamera}
-            onClearWorkspace={onClearWorkspace}
-          />
-        </DraggableResizablePanel>
+        {/* 4. Floating Panel: Каталог Объектов (Sims) */}
+        {openPanels.sims && (
+          <DraggableResizablePanel
+            id="panel_sims_catalog"
+            isOpen={openPanels.sims}
+            onClose={() => handleTogglePanel('sims')}
+            handleTitle="Каталог объектов и декораций"
+            handleIcon={<Package className="w-3.5 h-3.5" />}
+            defaultPosition={{ x: 140, y: 460 }}
+            defaultSize={{ width: 780, height: 320 }}
+            minWidth={380}
+            minHeight={180}
+            zIndex={36}
+            noPadding={true}
+          >
+            <Suspense fallback={<div className="p-4 text-xs text-zinc-400">Загрузка каталога...</div>}>
+              <SimsBuildModePanel
+                sessionMaps={session.maps}
+                onPlaceProp={handlePlacePropFromSimsPanel}
+                onOpenUploadModal={onOpenUploadModal}
+                onOpenUnifiedAssets={onOpenUnifiedAssets}
+              />
+            </Suspense>
+          </DraggableResizablePanel>
+        )}
 
-        {/* 6. Floating Panel (Split 2/3): 👁️‍🗨️ Туман Войны */}
-        <DraggableResizablePanel
-          id="panel_fog_controls"
-          isOpen={openPanels.fog}
-          onClose={() => handleTogglePanel('fog')}
-          handleTitle="Туман войны"
-          handleIcon={<EyeOff className="w-3.5 h-3.5" />}
-          defaultPosition={{ x: 860, y: 280 }}
-          defaultSize={{ width: 340, height: 280 }}
-          minWidth={280}
-          minHeight={150}
-          zIndex={32}
-        >
-          <FogOfWarPanel
-            fog={session.fog}
-            activeTool={activeTool}
-            onSelectTool={setActiveTool}
-            onUpdateFog={onUpdateFog}
-            fogBrushRadius={toolSettings.brushSize * 2}
-            onChangeBrushRadius={(r) =>
-              setToolSettings((prev) => ({ ...prev, brushSize: Math.max(1, Math.round(r / 2)) }))
-            }
-            onResetFog={handleResetFog}
-          />
-        </DraggableResizablePanel>
+        {/* 5. Floating Panel: Управление Камерой */}
+        {openPanels.camera && (
+          <DraggableResizablePanel
+            id="panel_camera_controls"
+            isOpen={openPanels.camera}
+            onClose={() => handleTogglePanel('camera')}
+            handleTitle="Управление камерой игроков"
+            handleIcon={<Tv className="w-3.5 h-3.5" />}
+            defaultPosition={{ x: 860, y: 70 }}
+            defaultSize={{ width: 340, height: 320 }}
+            minWidth={280}
+            minHeight={160}
+            zIndex={32}
+          >
+            <Suspense fallback={<div className="p-4 text-xs text-zinc-400">Загрузка...</div>}>
+              <CameraControlsPanel
+                camera={session.camera}
+                activeMap={activeMap}
+                grid={session.grid}
+                onUpdateCamera={onUpdateCamera}
+                onClearWorkspace={onClearWorkspace}
+              />
+            </Suspense>
+          </DraggableResizablePanel>
+        )}
 
-        {/* 7. Floating Panel (Split 3/3): 🔒 Заглушка Экрана */}
-        <DraggableResizablePanel
-          id="panel_curtain_controls"
-          isOpen={openPanels.curtain}
-          onClose={() => handleTogglePanel('curtain')}
-          handleTitle="Заглушка экрана игроков"
-          handleIcon={<Lock className="w-3.5 h-3.5" />}
-          defaultPosition={{ x: 860, y: 380 }}
-          defaultSize={{ width: 380, height: 490 }}
-          minWidth={320}
-          minHeight={240}
-          zIndex={32}
-        >
-          <PlayerCurtainPanel
-            blackout={session.playerBlackout}
-            onToggleBlackout={onTogglePlayerBlackout}
-            onUpdateBlackout={onUpdatePlayerBlackout}
-          />
-        </DraggableResizablePanel>
+        {/* 6. Floating Panel: Туман Войны */}
+        {openPanels.fog && (
+          <DraggableResizablePanel
+            id="panel_fog_controls"
+            isOpen={openPanels.fog}
+            onClose={() => handleTogglePanel('fog')}
+            handleTitle="Туман войны"
+            handleIcon={<EyeOff className="w-3.5 h-3.5" />}
+            defaultPosition={{ x: 860, y: 280 }}
+            defaultSize={{ width: 340, height: 280 }}
+            minWidth={280}
+            minHeight={150}
+            zIndex={32}
+          >
+            <Suspense fallback={<div className="p-4 text-xs text-zinc-400">Загрузка...</div>}>
+              <FogOfWarPanel
+                fog={session.fog}
+                activeTool={activeTool}
+                onSelectTool={setActiveTool}
+                onUpdateFog={onUpdateFog}
+                fogBrushRadius={toolSettings.brushSize * 2}
+                onChangeBrushRadius={(r) =>
+                  setToolSettings((prev) => ({ ...prev, brushSize: Math.max(1, Math.round(r / 2)) }))
+                }
+                onResetFog={handleResetFog}
+              />
+            </Suspense>
+          </DraggableResizablePanel>
+        )}
 
-        {/* 8. Floating Panel: 📖 Справочник Мастера (Reference Compendium & Search) */}
-        <DraggableResizablePanel
-          id="panel_master_reference"
-          isOpen={openPanels.reference}
-          onClose={() => handleTogglePanel('reference')}
-          handleTitle="Справочник мастера (Compendium & Search)"
-          handleIcon={<BookOpen className="w-3.5 h-3.5" />}
-          defaultPosition={{ x: 180, y: 70 }}
-          defaultSize={{ width: 780, height: 560 }}
-          minWidth={480}
-          minHeight={320}
-          zIndex={35}
-          noPadding={true}
-        >
-          <MasterCompendiumPanel
-            onOpenUniversalParser={onOpenUnifiedAssets}
-            onOpenInitiative={onOpenInitiative}
-            onPlaceCardOnCanvas={handlePlaceCompendiumCardOnCanvas}
-          />
-        </DraggableResizablePanel>
+        {/* 7. Floating Panel: Заглушка Экрана */}
+        {openPanels.curtain && (
+          <DraggableResizablePanel
+            id="panel_curtain_controls"
+            isOpen={openPanels.curtain}
+            onClose={() => handleTogglePanel('curtain')}
+            handleTitle="Заглушка экрана игроков"
+            handleIcon={<Lock className="w-3.5 h-3.5" />}
+            defaultPosition={{ x: 860, y: 380 }}
+            defaultSize={{ width: 380, height: 490 }}
+            minWidth={320}
+            minHeight={240}
+            zIndex={32}
+          >
+            <Suspense fallback={<div className="p-4 text-xs text-zinc-400">Загрузка...</div>}>
+              <PlayerCurtainPanel
+                blackout={session.playerBlackout}
+                onToggleBlackout={onTogglePlayerBlackout}
+                onUpdateBlackout={onUpdatePlayerBlackout}
+              />
+            </Suspense>
+          </DraggableResizablePanel>
+        )}
 
-        {/* 9. Floating Panel: 🌐 Лор Вики и База Миров (World Lore & Wiki) */}
-        <DraggableResizablePanel
-          id="panel_master_lore"
-          isOpen={openPanels.lore}
-          onClose={() => handleTogglePanel('lore')}
-          handleTitle="Лор и Вики Миров (World Lore & Wiki)"
-          handleIcon={<Globe className="w-3.5 h-3.5" />}
-          defaultPosition={{ x: 220, y: 85 }}
-          defaultSize={{ width: 820, height: 580 }}
-          minWidth={520}
-          minHeight={340}
-          zIndex={36}
-          noPadding={true}
-        >
-          <MasterLoreWikiPanel
-            onPlaceLoreOnCanvas={handlePlaceLoreCardOnCanvas}
-            onPlaceImageOnCanvas={handlePlaceImageOnCanvas}
-            onOpenRuleItemInCompendium={(ruleId) => {
-              if (!openPanels.reference) handleTogglePanel('reference');
-            }}
-          />
-        </DraggableResizablePanel>
+        {/* 8. Floating Panel: Справочник Мастера */}
+        {openPanels.reference && (
+          <DraggableResizablePanel
+            id="panel_master_reference"
+            isOpen={openPanels.reference}
+            onClose={() => handleTogglePanel('reference')}
+            handleTitle="Справочник мастера (Compendium & Search)"
+            handleIcon={<BookOpen className="w-3.5 h-3.5" />}
+            defaultPosition={{ x: 180, y: 70 }}
+            defaultSize={{ width: 780, height: 560 }}
+            minWidth={480}
+            minHeight={320}
+            zIndex={35}
+            noPadding={true}
+          >
+            <Suspense fallback={<div className="p-4 text-xs text-zinc-400">Загрузка справочника...</div>}>
+              <MasterCompendiumPanel
+                onOpenUniversalParser={onOpenUnifiedAssets}
+                onOpenInitiative={onOpenInitiative}
+                onPlaceCardOnCanvas={handlePlaceCompendiumCardOnCanvas}
+              />
+            </Suspense>
+          </DraggableResizablePanel>
+        )}
 
-        {/* 10. Floating Panel: 📜 Управление Кампанией (Campaign Tracker, Quests, Time & NPC Web) */}
-        <DraggableResizablePanel
-          id="panel_master_campaign"
-          isOpen={openPanels.campaign}
-          onClose={() => handleTogglePanel('campaign')}
-          handleTitle="Инструменты ведения кампании (Campaign Tracker)"
-          handleIcon={<Scroll className="w-3.5 h-3.5" />}
-          defaultPosition={{ x: 200, y: 65 }}
-          defaultSize={{ width: 880, height: 620 }}
-          minWidth={360}
-          minHeight={320}
-          zIndex={37}
-          noPadding={true}
-        >
-          <CampaignTrackerPanel
+        {/* 9. Floating Panel: Лор Вики и База Миров */}
+        {openPanels.lore && (
+          <DraggableResizablePanel
+            id="panel_master_lore"
+            isOpen={openPanels.lore}
+            onClose={() => handleTogglePanel('lore')}
+            handleTitle="Лор и Вики Миров (World Lore & Wiki)"
+            handleIcon={<Globe className="w-3.5 h-3.5" />}
+            defaultPosition={{ x: 220, y: 85 }}
+            defaultSize={{ width: 820, height: 580 }}
+            minWidth={520}
+            minHeight={340}
+            zIndex={36}
+            noPadding={true}
+          >
+            <Suspense fallback={<div className="p-4 text-xs text-zinc-400">Загрузка базы миров...</div>}>
+              <MasterLoreWikiPanel
+                onPlaceLoreOnCanvas={handlePlaceLoreCardOnCanvas}
+                onPlaceImageOnCanvas={handlePlaceImageOnCanvas}
+                onOpenRuleItemInCompendium={() => {
+                  if (!openPanels.reference) handleTogglePanel('reference');
+                }}
+              />
+            </Suspense>
+          </DraggableResizablePanel>
+        )}
+
+        {/* 10. Floating Panel: Управление Кампанией */}
+        {openPanels.campaign && (
+          <DraggableResizablePanel
+            id="panel_master_campaign"
+            isOpen={openPanels.campaign}
             onClose={() => handleTogglePanel('campaign')}
-            onPlaceOnCanvas={handlePlaceCampaignItemOnCanvas}
-          />
-        </DraggableResizablePanel>
+            handleTitle="Инструменты ведения кампании (Campaign Tracker)"
+            handleIcon={<Scroll className="w-3.5 h-3.5" />}
+            defaultPosition={{ x: 200, y: 65 }}
+            defaultSize={{ width: 880, height: 620 }}
+            minWidth={360}
+            minHeight={320}
+            zIndex={37}
+            noPadding={true}
+          >
+            <Suspense fallback={<div className="p-4 text-xs text-zinc-400">Загрузка кампании...</div>}>
+              <CampaignTrackerPanel
+                onClose={() => handleTogglePanel('campaign')}
+                onPlaceOnCanvas={handlePlaceCampaignItemOnCanvas}
+              />
+            </Suspense>
+          </DraggableResizablePanel>
+        )}
         </div>
       </div>
 

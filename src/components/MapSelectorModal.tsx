@@ -565,7 +565,7 @@ export const MapSelectorModal: React.FC<Props> = ({
                     >
                       {/* Media Thumbnail */}
                       <div className="relative aspect-video bg-zinc-900 overflow-hidden">
-                        <MediaRenderer mapItem={mapItem} className="w-full h-full object-cover" />
+                        <MediaRenderer mapItem={mapItem} isThumbnail={true} className="w-full h-full object-cover" />
 
                         {/* Format Badge */}
                         <div className="absolute top-2 left-2 bg-zinc-950/80 backdrop-blur-md px-2 py-0.5 rounded-lg text-[10px] font-mono text-zinc-200 border border-zinc-800 flex items-center space-x-1">

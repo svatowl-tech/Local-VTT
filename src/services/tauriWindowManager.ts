@@ -127,12 +127,15 @@ class TauriWindowManager {
         console.warn('Tauri open_player_window failed, fallback to WebviewWindow:', err);
         try {
           const { WebviewWindow } = await import('@tauri-apps/api/webviewWindow');
+          const isLinux =
+            typeof navigator !== 'undefined' &&
+            navigator.userAgent.toLowerCase().includes('linux');
           const win = new WebviewWindow('player', {
             url: customUrl,
             title: 'AetherMap - Player Projection Display',
             width: 1920,
             height: 1080,
-            transparent: true,
+            transparent: !isLinux,
           });
           if (this.config.clickThrough) {
             await win.setIgnoreCursorEvents(true);
