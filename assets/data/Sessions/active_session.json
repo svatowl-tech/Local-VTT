@@ -1,0 +1,566 @@
+{
+  "sessionId": "session-default-master",
+  "sessionToken": "session-default-master.1797192162287.cb3e08e157304e0c",
+  "updatedAt": 1797193913203,
+  "maps": [
+    {
+      "id": "preset-dragon-lair",
+      "name": "Ancient Dragon Lair (Volcanic Lava)",
+      "type": "video",
+      "url": "https://assets.mixkit.co/videos/preview/mixkit-red-glowing-lava-flowing-41121-large.mp4",
+      "thumbnailUrl": "https://images.unsplash.com/photo-1542314831-068cd1dbfeeb?w=600&auto=format&fit=crop&q=80",
+      "width": 1920,
+      "height": 1080,
+      "aspectRatio": 1.7777777777777777,
+      "position": {
+        "x": -960,
+        "y": -540
+      },
+      "scale": {
+        "x": 1,
+        "y": 1
+      },
+      "rotation": 0,
+      "zIndex": 1,
+      "opacity": 1,
+      "hash": "a7b8c9d0e1f234567890abcdef1234567890abcdef1234567890abcdef123456",
+      "fileSize": 18450000,
+      "format": "MP4 (Video)",
+      "gridSize": 50
+    },
+    {
+      "id": "preset-forest-encounter",
+      "name": "Whispering Forest Crossing",
+      "type": "image",
+      "url": "https://images.unsplash.com/photo-1511497584788-876761c11969?w=1600&auto=format&fit=crop&q=80",
+      "thumbnailUrl": "https://images.unsplash.com/photo-1511497584788-876761c11969?w=600&auto=format&fit=crop&q=80",
+      "width": 2000,
+      "height": 1333,
+      "aspectRatio": 1.5,
+      "position": {
+        "x": -1000,
+        "y": -666
+      },
+      "scale": {
+        "x": 1,
+        "y": 1
+      },
+      "rotation": 0,
+      "zIndex": 2,
+      "opacity": 1,
+      "hash": "b8c9d0e1f2a734567890abcdef1234567890abcdef1234567890abcdef123456",
+      "fileSize": 4200000,
+      "format": "JPEG (Image)",
+      "gridSize": 60
+    },
+    {
+      "id": "preset-dungeon-crypt",
+      "name": "Forgotten Crypt of the Necromancer",
+      "type": "image",
+      "url": "https://images.unsplash.com/photo-1579783902614-a3fb3927b675?w=1600&auto=format&fit=crop&q=80",
+      "thumbnailUrl": "https://images.unsplash.com/photo-1579783902614-a3fb3927b675?w=600&auto=format&fit=crop&q=80",
+      "width": 1800,
+      "height": 1200,
+      "aspectRatio": 1.5,
+      "position": {
+        "x": 200,
+        "y": -600
+      },
+      "scale": {
+        "x": 1,
+        "y": 1
+      },
+      "rotation": 0,
+      "zIndex": 3,
+      "opacity": 1,
+      "hash": "c9d0e1f2a7b834567890abcdef1234567890abcdef1234567890abcdef123456",
+      "fileSize": 3800000,
+      "format": "PNG (Image)",
+      "gridSize": 50
+    },
+    {
+      "id": "preset-cyberpunk-alley",
+      "name": "Neon Rain Slums (Animated)",
+      "type": "video",
+      "url": "https://assets.mixkit.co/videos/preview/mixkit-rain-falling-on-a-city-street-at-night-27361-large.mp4",
+      "thumbnailUrl": "https://images.unsplash.com/photo-1509198397868-475647b2a1e5?w=600&auto=format&fit=crop&q=80",
+      "width": 1920,
+      "height": 1080,
+      "aspectRatio": 1.7777777777777777,
+      "position": {
+        "x": -960,
+        "y": 600
+      },
+      "scale": {
+        "x": 1,
+        "y": 1
+      },
+      "rotation": 0,
+      "zIndex": 4,
+      "opacity": 1,
+      "hash": "d0e1f2a7b8c934567890abcdef1234567890abcdef1234567890abcdef123456",
+      "fileSize": 14200000,
+      "format": "WEBM (Video)",
+      "gridSize": 40
+    },
+    {
+      "id": "preset-tavern-ground",
+      "name": "Wayfarer Inn Ground Floor",
+      "type": "image",
+      "url": "https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?w=1600&auto=format&fit=crop&q=80",
+      "thumbnailUrl": "https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?w=600&auto=format&fit=crop&q=80",
+      "width": 1600,
+      "height": 1067,
+      "aspectRatio": 1.5,
+      "position": {
+        "x": 1100,
+        "y": 100
+      },
+      "scale": {
+        "x": 1,
+        "y": 1
+      },
+      "rotation": 0,
+      "zIndex": 5,
+      "opacity": 1,
+      "hash": "e1f2a7b8c9d034567890abcdef1234567890abcdef1234567890abcdef123456",
+      "fileSize": 2900000,
+      "format": "WEBP (Image)",
+      "gridSize": 50
+    }
+  ],
+  "activeMapId": "preset-dragon-lair",
+  "layersConfig": {
+    "layers": [
+      {
+        "id": "maps",
+        "name": "Карты местности (Фон)",
+        "visible": true,
+        "locked": false,
+        "opacity": 1,
+        "order": 10,
+        "description": "Базовые карты и фоновые локации"
+      },
+      {
+        "id": "props",
+        "name": "Объекты и токены",
+        "visible": true,
+        "locked": false,
+        "opacity": 1,
+        "order": 20,
+        "description": "Декорации, сундуки, мебель, токены"
+      },
+      {
+        "id": "grid",
+        "name": "Сетка поля боя",
+        "visible": true,
+        "locked": false,
+        "opacity": 1,
+        "order": 30,
+        "description": "Квадратная или гексагональная разметка"
+      },
+      {
+        "id": "drawings",
+        "name": "Рисунки и пометки",
+        "visible": true,
+        "locked": false,
+        "opacity": 1,
+        "order": 40,
+        "description": "Карандаш, маркеры и рукописные стрелки"
+      },
+      {
+        "id": "effects",
+        "name": "Анимированные эффекты",
+        "visible": true,
+        "locked": false,
+        "opacity": 1,
+        "order": 50,
+        "description": "Живое пламя, водная гладь, порталы"
+      },
+      {
+        "id": "spells",
+        "name": "Шаблоны зон и эффектов (AoE)",
+        "visible": true,
+        "locked": false,
+        "opacity": 1,
+        "order": 60,
+        "description": "Радиусы, конусы, линии, секторы и области поражения"
+      },
+      {
+        "id": "overhead",
+        "name": "Крыши и навесы (Overhead)",
+        "visible": true,
+        "locked": false,
+        "opacity": 1,
+        "order": 70,
+        "description": "Объекты над персонажами под туманом"
+      },
+      {
+        "id": "fog",
+        "name": "Туман войны (Fog of War)",
+        "visible": true,
+        "locked": false,
+        "opacity": 1,
+        "order": 80,
+        "description": "Динамический туман и зона видимости"
+      },
+      {
+        "id": "laser",
+        "name": "Лазерная указка и пинги",
+        "visible": true,
+        "locked": false,
+        "opacity": 1,
+        "order": 90,
+        "description": "Целеуказания и сигналы внимания"
+      },
+      {
+        "id": "camera",
+        "name": "Рамка камеры игроков",
+        "visible": true,
+        "locked": false,
+        "opacity": 1,
+        "order": 100,
+        "description": "Область трансляции на экран игроков"
+      }
+    ]
+  },
+  "tabs": [
+    {
+      "id": "tab-default-1",
+      "name": "Логово Дракона",
+      "icon": "🐉",
+      "color": "#f59e0b",
+      "notes": "Главная арена с древним красным драконом. Ловушки у входа.",
+      "createdAt": 1797192162287,
+      "updatedAt": 1797193913203,
+      "maps": [
+        {
+          "id": "preset-dragon-lair",
+          "name": "Ancient Dragon Lair (Volcanic Lava)",
+          "type": "video",
+          "url": "https://assets.mixkit.co/videos/preview/mixkit-red-glowing-lava-flowing-41121-large.mp4",
+          "thumbnailUrl": "https://images.unsplash.com/photo-1542314831-068cd1dbfeeb?w=600&auto=format&fit=crop&q=80",
+          "width": 1920,
+          "height": 1080,
+          "aspectRatio": 1.7777777777777777,
+          "position": {
+            "x": -960,
+            "y": -540
+          },
+          "scale": {
+            "x": 1,
+            "y": 1
+          },
+          "rotation": 0,
+          "zIndex": 1,
+          "opacity": 1,
+          "hash": "a7b8c9d0e1f234567890abcdef1234567890abcdef1234567890abcdef123456",
+          "fileSize": 18450000,
+          "format": "MP4 (Video)",
+          "gridSize": 50
+        },
+        {
+          "id": "preset-forest-encounter",
+          "name": "Whispering Forest Crossing",
+          "type": "image",
+          "url": "https://images.unsplash.com/photo-1511497584788-876761c11969?w=1600&auto=format&fit=crop&q=80",
+          "thumbnailUrl": "https://images.unsplash.com/photo-1511497584788-876761c11969?w=600&auto=format&fit=crop&q=80",
+          "width": 2000,
+          "height": 1333,
+          "aspectRatio": 1.5,
+          "position": {
+            "x": -1000,
+            "y": -666
+          },
+          "scale": {
+            "x": 1,
+            "y": 1
+          },
+          "rotation": 0,
+          "zIndex": 2,
+          "opacity": 1,
+          "hash": "b8c9d0e1f2a734567890abcdef1234567890abcdef1234567890abcdef123456",
+          "fileSize": 4200000,
+          "format": "JPEG (Image)",
+          "gridSize": 60
+        },
+        {
+          "id": "preset-dungeon-crypt",
+          "name": "Forgotten Crypt of the Necromancer",
+          "type": "image",
+          "url": "https://images.unsplash.com/photo-1579783902614-a3fb3927b675?w=1600&auto=format&fit=crop&q=80",
+          "thumbnailUrl": "https://images.unsplash.com/photo-1579783902614-a3fb3927b675?w=600&auto=format&fit=crop&q=80",
+          "width": 1800,
+          "height": 1200,
+          "aspectRatio": 1.5,
+          "position": {
+            "x": 200,
+            "y": -600
+          },
+          "scale": {
+            "x": 1,
+            "y": 1
+          },
+          "rotation": 0,
+          "zIndex": 3,
+          "opacity": 1,
+          "hash": "c9d0e1f2a7b834567890abcdef1234567890abcdef1234567890abcdef123456",
+          "fileSize": 3800000,
+          "format": "PNG (Image)",
+          "gridSize": 50
+        },
+        {
+          "id": "preset-cyberpunk-alley",
+          "name": "Neon Rain Slums (Animated)",
+          "type": "video",
+          "url": "https://assets.mixkit.co/videos/preview/mixkit-rain-falling-on-a-city-street-at-night-27361-large.mp4",
+          "thumbnailUrl": "https://images.unsplash.com/photo-1509198397868-475647b2a1e5?w=600&auto=format&fit=crop&q=80",
+          "width": 1920,
+          "height": 1080,
+          "aspectRatio": 1.7777777777777777,
+          "position": {
+            "x": -960,
+            "y": 600
+          },
+          "scale": {
+            "x": 1,
+            "y": 1
+          },
+          "rotation": 0,
+          "zIndex": 4,
+          "opacity": 1,
+          "hash": "d0e1f2a7b8c934567890abcdef1234567890abcdef1234567890abcdef123456",
+          "fileSize": 14200000,
+          "format": "WEBM (Video)",
+          "gridSize": 40
+        },
+        {
+          "id": "preset-tavern-ground",
+          "name": "Wayfarer Inn Ground Floor",
+          "type": "image",
+          "url": "https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?w=1600&auto=format&fit=crop&q=80",
+          "thumbnailUrl": "https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?w=600&auto=format&fit=crop&q=80",
+          "width": 1600,
+          "height": 1067,
+          "aspectRatio": 1.5,
+          "position": {
+            "x": 1100,
+            "y": 100
+          },
+          "scale": {
+            "x": 1,
+            "y": 1
+          },
+          "rotation": 0,
+          "zIndex": 5,
+          "opacity": 1,
+          "hash": "e1f2a7b8c9d034567890abcdef1234567890abcdef1234567890abcdef123456",
+          "fileSize": 2900000,
+          "format": "WEBP (Image)",
+          "gridSize": 50
+        }
+      ],
+      "activeMapId": "preset-dragon-lair",
+      "camera": {
+        "x": -480,
+        "y": -270,
+        "width": 960,
+        "height": 540,
+        "rotation": 0,
+        "aspectRatio": 1.7777777777777777,
+        "locked": false,
+        "zoom": 1
+      },
+      "fog": {
+        "enabled": false,
+        "opacity": 0.95,
+        "style": "white-mist",
+        "density": 1,
+        "animated": true,
+        "history": []
+      },
+      "grid": {
+        "enabled": true,
+        "type": "square",
+        "size": 50,
+        "color": "#ffffff",
+        "opacity": 0.25,
+        "offsetX": 0,
+        "offsetY": 0
+      },
+      "drawings": [],
+      "spellTemplates": [],
+      "animatedEffects": [],
+      "layersConfig": {
+        "layers": [
+          {
+            "id": "maps",
+            "name": "Карты местности (Фон)",
+            "visible": true,
+            "locked": false,
+            "opacity": 1,
+            "order": 10,
+            "description": "Базовые карты и фоновые локации"
+          },
+          {
+            "id": "props",
+            "name": "Объекты и токены",
+            "visible": true,
+            "locked": false,
+            "opacity": 1,
+            "order": 20,
+            "description": "Декорации, сундуки, мебель, токены"
+          },
+          {
+            "id": "grid",
+            "name": "Сетка поля боя",
+            "visible": true,
+            "locked": false,
+            "opacity": 1,
+            "order": 30,
+            "description": "Квадратная или гексагональная разметка"
+          },
+          {
+            "id": "drawings",
+            "name": "Рисунки и пометки",
+            "visible": true,
+            "locked": false,
+            "opacity": 1,
+            "order": 40,
+            "description": "Карандаш, маркеры и рукописные стрелки"
+          },
+          {
+            "id": "effects",
+            "name": "Анимированные эффекты",
+            "visible": true,
+            "locked": false,
+            "opacity": 1,
+            "order": 50,
+            "description": "Живое пламя, водная гладь, порталы"
+          },
+          {
+            "id": "spells",
+            "name": "Шаблоны зон и эффектов (AoE)",
+            "visible": true,
+            "locked": false,
+            "opacity": 1,
+            "order": 60,
+            "description": "Радиусы, конусы, линии, секторы и области поражения"
+          },
+          {
+            "id": "overhead",
+            "name": "Крыши и навесы (Overhead)",
+            "visible": true,
+            "locked": false,
+            "opacity": 1,
+            "order": 70,
+            "description": "Объекты над персонажами под туманом"
+          },
+          {
+            "id": "fog",
+            "name": "Туман войны (Fog of War)",
+            "visible": true,
+            "locked": false,
+            "opacity": 1,
+            "order": 80,
+            "description": "Динамический туман и зона видимости"
+          },
+          {
+            "id": "laser",
+            "name": "Лазерная указка и пинги",
+            "visible": true,
+            "locked": false,
+            "opacity": 1,
+            "order": 90,
+            "description": "Целеуказания и сигналы внимания"
+          },
+          {
+            "id": "camera",
+            "name": "Рамка камеры игроков",
+            "visible": true,
+            "locked": false,
+            "opacity": 1,
+            "order": 100,
+            "description": "Область трансляции на экран игроков"
+          }
+        ]
+      }
+    }
+  ],
+  "activeTabId": "tab-default-1",
+  "playerTransition": {
+    "enabled": true,
+    "type": "cinematic-fade",
+    "durationMs": 500,
+    "showLocationTitle": true
+  },
+  "camera": {
+    "x": -480,
+    "y": -270,
+    "width": 960,
+    "height": 540,
+    "rotation": 0,
+    "aspectRatio": 1.7777777777777777,
+    "locked": false,
+    "zoom": 1
+  },
+  "fog": {
+    "enabled": false,
+    "opacity": 0.95,
+    "style": "white-mist",
+    "density": 1,
+    "animated": true,
+    "history": []
+  },
+  "playerBlackout": {
+    "enabled": false,
+    "title": "Мастер подготавливает карту...",
+    "subtitle": "Пожалуйста, подождите. Идет расстановка поля битвы и декораций",
+    "preset": "prep"
+  },
+  "grid": {
+    "enabled": true,
+    "type": "square",
+    "size": 50,
+    "color": "#ffffff",
+    "opacity": 0.25,
+    "offsetX": 0,
+    "offsetY": 0
+  },
+  "drawings": [],
+  "spellTemplates": [],
+  "animatedEffects": [],
+  "laserPointer": null,
+  "initiative": {
+    "inCombat": false,
+    "round": 1,
+    "activeTurnIndex": 0,
+    "combatants": [],
+    "showToPlayers": true
+  },
+  "playbackState": {
+    "isPlaying": true,
+    "currentTime": 0,
+    "speed": 1
+  },
+  "mapCategories": [
+    "Подземелья",
+    "Города",
+    "Природа",
+    "Боссы",
+    "Здания",
+    "Общее",
+    "Battlemaps",
+    "Bosses",
+    "Castles",
+    "Caves",
+    "Cities",
+    "Dungeons",
+    "Generated",
+    "Houses",
+    "SciFi",
+    "Taverns",
+    "Villages",
+    "Wilderness"
+  ]
+}
