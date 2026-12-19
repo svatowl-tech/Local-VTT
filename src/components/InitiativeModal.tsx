@@ -40,6 +40,8 @@ import {
 } from 'lucide-react';
 import { PolzaJsonGenerateButton } from './polza/PolzaJsonGenerateButton';
 import { PolzaQuickInlineGenerator } from './polza/PolzaQuickInlineGenerator';
+import { useAiConfig, runAiAssist } from '../services/aiConfigService';
+import { AiAssistInlinePanel } from './ai/AiAssistInlinePanel';
 
 interface Props {
   isOpen: boolean;
@@ -56,6 +58,45 @@ export const InitiativeModal: React.FC<Props> = ({
 }) => {
   const [state, setState] = useState(() => initiativeEngine.getState());
   const [activeTab, setActiveTab] = useState<'combat' | 'add-from-db' | 'manage-db'>('combat');
+  const { isAiEnabled } = useAiConfig();
+  const [combatAiPanel, setCombatAiPanel] = useState<{
+    task: 'combat_description' | 'atmosphere';
+    title: string;
+    loading: boolean;
+    text?: string;
+    error?: string;
+    controller?: AbortController;
+  } | null>(null);
+
+  const runCombatAssist = async (task: 'combat_description' | 'atmosphere') => {
+    combatAiPanel?.controller?.abort();
+    const controller = new AbortController();
+    const panelTitle = task === 'combat_description' ? 'Описание сцены боя' : 'Атмосфера локации';
+    setCombatAiPanel({ task, title: panelTitle, loading: true, controller });
+    try {
+      const combatants = state.encounter?.combatants || [];
+      const names = combatants.map((c) => c.name).join(', ');
+      const activeCombatant = combatants[state.encounter?.activeTurnIndex ?? 0];
+      const res = await runAiAssist(
+        task,
+        {
+          name: task === 'combat_description' ? `Раунд ${state.encounter?.round || 1}` : 'Текущая боевая сцена',
+          tags: names,
+          description: activeCombatant ? `Сейчас ходит: ${activeCombatant.name}` : '',
+        },
+        { signal: controller.signal }
+      );
+      if (controller.signal.aborted) return;
+      if (res.success && res.text) {
+        setCombatAiPanel({ task, title: panelTitle, loading: false, text: res.text });
+      } else {
+        setCombatAiPanel({ task, title: panelTitle, loading: false, error: res.error || 'Не удалось получить описание' });
+      }
+    } catch (err: any) {
+      if (err?.name === 'AbortError') return;
+      setCombatAiPanel({ task, title: panelTitle, loading: false, error: err?.message || 'Ошибка сети' });
+    }
+  };
 
   // Sub-tab for DB selection/management
   const [dbCategory, setDbCategory] = useState<CombatantCategory>('player');
@@ -443,6 +484,44 @@ export const InitiativeModal: React.FC<Props> = ({
                     <ChevronRight className="w-4 h-4" />
                   </button>
                 </div>
+              </div>
+            )}
+
+            {/* Optional AI Combat & Atmosphere Bar */}
+            {isAiEnabled && (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void runCombatAssist('combat_description')}
+                    className="px-2.5 py-1.5 rounded-lg border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-xs text-zinc-200 flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Описание сцены боя</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void runCombatAssist('atmosphere')}
+                    className="px-2.5 py-1.5 rounded-lg border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-xs text-zinc-200 flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Атмосфера локации</span>
+                  </button>
+                </div>
+                {combatAiPanel && (
+                  <AiAssistInlinePanel
+                    title={combatAiPanel.title}
+                    isLoading={combatAiPanel.loading}
+                    error={combatAiPanel.error}
+                    text={combatAiPanel.text}
+                    onRetry={() => void runCombatAssist(combatAiPanel.task)}
+                    onCancel={() => {
+                      combatAiPanel.controller?.abort();
+                      setCombatAiPanel(null);
+                    }}
+                    onClose={() => setCombatAiPanel(null)}
+                  />
+                )}
               </div>
             )}
 
@@ -926,23 +1005,25 @@ export const InitiativeModal: React.FC<Props> = ({
                 </div>
 
                 {/* Inline AI Monster Generator Bar */}
-                <div className="p-3 bg-zinc-900/80 border border-zinc-800 rounded-2xl space-y-1.5">
-                  <div className="text-xs font-bold text-amber-300 flex items-center space-x-1.5">
-                    <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-                    <span>Быстро сгенерировать монстра в Бестиарий (Polza AI)</span>
+                {isAiEnabled && (
+                  <div className="p-3 bg-zinc-900 border border-zinc-800 rounded-xl space-y-1.5">
+                    <div className="text-xs font-medium text-amber-300 flex items-center space-x-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                      <span>Быстро сгенерировать монстра в бестиарий</span>
+                    </div>
+                    <PolzaQuickInlineGenerator
+                      entityType="monster"
+                      placeholder="Например: Огненный элементаль CR 5, Костяной дракон, Гоблин-шаман..."
+                      buttonLabel="Сгенерировать монстра"
+                      onGenerated={(res) => {
+                        setToastMessage(`Монстр "${res.name}" создан и сохранён`);
+                        setState(initiativeEngine.getState());
+                        setMonsterSourceTab('local');
+                        setTimeout(() => setToastMessage(null), 3000);
+                      }}
+                    />
                   </div>
-                  <PolzaQuickInlineGenerator
-                    entityType="monster"
-                    placeholder="Например: Огненный элементаль CR 5, Костяной дракон, Гоблин-шаман..."
-                    buttonLabel="Сгенерировать Монстра"
-                    onGenerated={(res) => {
-                      setToastMessage(`✓ Монстр "${res.name}" создан и сохранён!`);
-                      setState(initiativeEngine.getState());
-                      setMonsterSourceTab('local');
-                      setTimeout(() => setToastMessage(null), 3000);
-                    }}
-                  />
-                </div>
+                )}
 
                 {/* D&D 5E API TAB CONTENT */}
                 {monsterSourceTab === 'dnd5eapi' && (

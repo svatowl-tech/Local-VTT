@@ -18,6 +18,7 @@ import {
   FolderArchive,
   RefreshCw,
   Laptop,
+  Sparkles,
 } from 'lucide-react';
 import { ViewMode, PlayerBlackoutState } from '../types';
 import { DiskSyncState, diskAssetAutoSync } from '../services/diskAssetAutoSync';
@@ -25,6 +26,7 @@ import { UiDensityControl } from './UiDensityControl';
 import { uiDensityService } from '../services/uiDensityService';
 import { ScreenConnectPopover } from './ScreenConnectPopover';
 import { UpdateCenterPopover } from './UpdateCenterPopover';
+import { requestOpenAiSettings, useAiConfig } from '../services/aiConfigService';
 
 interface Props {
   viewMode: ViewMode;
@@ -71,6 +73,7 @@ export const WindowSwitcherBar: React.FC<Props> = ({
 }) => {
   const isBlackoutActive = !!playerBlackout?.enabled;
   const [isCompact, setIsCompact] = useState<boolean>(() => uiDensityService.isCompactActive());
+  const { isAiEnabled } = useAiConfig();
 
   useEffect(() => {
     const unsub = uiDensityService.subscribe((_, compact) => {
@@ -218,52 +221,32 @@ export const WindowSwitcherBar: React.FC<Props> = ({
           </button>
         )}
 
-        {/* Unified Assets Folder & 1-Click Manual Sync */}
-        {onOpenUnifiedAssets && (
-          <div className="flex items-center bg-zinc-900 border border-zinc-800 rounded-lg overflow-hidden shrink-0">
-            <button
-              onClick={onOpenUnifiedAssets}
-              className="h-7 sm:h-8 px-2 hover:bg-zinc-800 text-emerald-300 text-xs font-semibold flex items-center space-x-1 transition-colors"
-              title={`Папка ассетов: ${diskSyncStatus?.folderName || 'Рабочая папка'}. Нажмите для управления.`}
-            >
-              <FolderArchive className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-              <span className="hidden 2xl:inline">Папка</span>
-              {totalAssetsCount > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full bg-emerald-500/20 text-emerald-300 font-mono text-[10px]">
-                  {totalAssetsCount}
-                </span>
-              )}
-            </button>
+        {/* Unified File Library & 1-Click Manual Sync */}
+        <div className="flex items-center bg-zinc-900 border border-zinc-800 rounded-lg overflow-hidden shrink-0">
+          <button
+            onClick={onOpenMapLibrary || onOpenUnifiedAssets || onOpenUploadModal}
+            className="h-7 sm:h-8 px-2.5 hover:bg-zinc-800 text-zinc-100 text-xs font-semibold flex items-center space-x-1.5 transition-colors cursor-pointer"
+            title={`Библиотека файлов: ${diskSyncStatus?.folderName || 'Рабочая папка'} (карты, пропсы, музыка, хранилище, бэкап)`}
+          >
+            <FolderArchive className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            <span className="hidden sm:inline">Библиотека</span>
+            {totalAssetsCount > 0 && (
+              <span className="text-zinc-400 font-mono text-[10px] tabular-nums hidden xl:inline">
+                {totalAssetsCount}
+              </span>
+            )}
+          </button>
 
-            {/* Direct manual re-sync button */}
-            <button
-              onClick={handleManualSyncClick}
-              disabled={diskSyncStatus?.isSyncing}
-              className="h-7 sm:h-8 px-1.5 bg-emerald-950/40 hover:bg-emerald-800/40 border-l border-zinc-800 text-emerald-400 hover:text-emerald-300 transition-colors flex items-center justify-center cursor-pointer"
-              title="Синхронизировать контент с диска прямо сейчас"
-            >
-              <RefreshCw className={`w-3 h-3 ${diskSyncStatus?.isSyncing ? 'animate-spin' : ''}`} />
-            </button>
-          </div>
-        )}
-
-        <button
-          onClick={onOpenMapLibrary}
-          className="h-7 sm:h-8 px-2 bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-800 rounded-lg text-xs font-medium flex items-center space-x-1 transition-colors shrink-0"
-          title="Библиотека карт"
-        >
-          <MapIcon className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-          <span className="hidden 2xl:inline">Карты</span>
-        </button>
-
-        <button
-          onClick={onOpenUploadModal}
-          className="h-7 sm:h-8 px-2 bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-800 rounded-lg text-xs font-medium flex items-center space-x-1 transition-colors shrink-0"
-          title="Загрузить карту"
-        >
-          <PlusCircle className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-          <span className="hidden 2xl:inline">Импорт</span>
-        </button>
+          {/* Direct manual re-sync button */}
+          <button
+            onClick={handleManualSyncClick}
+            disabled={diskSyncStatus?.isSyncing}
+            className="h-7 sm:h-8 px-1.5 bg-zinc-950/60 hover:bg-zinc-800 border-l border-zinc-800 text-amber-400 hover:text-amber-300 transition-colors flex items-center justify-center cursor-pointer"
+            title="Синхронизировать контент с диска прямо сейчас"
+          >
+            <RefreshCw className={`w-3 h-3 ${diskSyncStatus?.isSyncing ? 'animate-spin' : ''}`} />
+          </button>
+        </div>
 
         {onOpenLayersConfig && (
           <button
@@ -304,6 +287,20 @@ export const WindowSwitcherBar: React.FC<Props> = ({
             <SlidersHorizontal className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
           </button>
         </div>
+
+        <button
+          type="button"
+          onClick={requestOpenAiSettings}
+          className={`h-7 sm:h-8 px-2 rounded-lg text-xs font-medium flex items-center space-x-1 border transition-colors shrink-0 cursor-pointer ${
+            isAiEnabled
+              ? 'bg-amber-500/15 text-amber-300 border-amber-500/40 hover:bg-amber-500/25'
+              : 'bg-zinc-900 hover:bg-zinc-800 text-zinc-400 border-zinc-800'
+          }`}
+          title="ИИ-провайдер (Custom API)"
+        >
+          <Sparkles className="w-3.5 h-3.5 shrink-0" />
+          <span className="hidden 2xl:inline">ИИ</span>
+        </button>
 
         <UpdateCenterPopover />
 

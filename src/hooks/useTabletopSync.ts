@@ -345,6 +345,112 @@ export function useTabletopSync() {
     );
   }, [applyStateUpdate]);
 
+  const createTabsFromMaps = useCallback((mapItems: MapItem[], activateFirst: boolean = true) => {
+    if (!mapItems || mapItems.length === 0) return;
+    applyStateUpdate(
+      (prev) => {
+        const safe = ensureTabsIntegrity(prev);
+        const currentActiveTab = safe.tabs?.find((t) => t.id === safe.activeTabId);
+
+        const updatedTabs = (safe.tabs || []).map((t) =>
+          t.id === safe.activeTabId ? extractTabSnapshot(safe, t.id, currentActiveTab) : t
+        );
+
+        const newTabs = mapItems.map((mapItem) => createTabFromMap(mapItem));
+        const finalTabs = [...updatedTabs, ...newTabs];
+        const targetTab = activateFirst ? newTabs[0] : (updatedTabs.find((t) => t.id === safe.activeTabId) || newTabs[0]);
+
+        return applyTabToSession(
+          {
+            ...safe,
+            tabs: finalTabs,
+          },
+          targetTab
+        );
+      },
+      (s) => ({
+        activeTabId: s.activeTabId,
+        maps: s.maps,
+        activeMapId: s.activeMapId,
+        camera: s.camera,
+        fog: s.fog,
+        grid: s.grid,
+        drawings: s.drawings,
+        spellTemplates: s.spellTemplates,
+        animatedEffects: s.animatedEffects,
+        layersConfig: s.layersConfig,
+        tabs: s.tabs,
+      })
+    );
+  }, [applyStateUpdate]);
+
+  const replaceOrUpdateMapAcrossTabs = useCallback((targetMapId: string, partial: Partial<MapItem>) => {
+    applyStateUpdate(
+      (prev) => {
+        const safe = ensureTabsIntegrity(prev);
+        const nextMaps = safe.maps.map((m) => (m.id === targetMapId ? { ...m, ...partial } : m));
+        const nextTabs = (safe.tabs || []).map((tab) => ({
+          ...tab,
+          maps: (tab.maps || []).map((m) => (m.id === targetMapId ? { ...m, ...partial } : m)),
+        }));
+        return {
+          ...safe,
+          maps: nextMaps,
+          tabs: nextTabs,
+        };
+      },
+      (s) => ({ maps: s.maps, tabs: s.tabs })
+    );
+  }, [applyStateUpdate]);
+
+  const applyImportedSession = useCallback((incoming: Partial<TabletopSessionState>, mode: 'merge' | 'replace') => {
+    applyStateUpdate(
+      (prev) => {
+        if (mode === 'replace') {
+          return ensureTabsIntegrity({
+            ...prev,
+            ...incoming,
+            updatedAt: Date.now(),
+          });
+        }
+
+        const safeCurrent = ensureTabsIntegrity(prev);
+        const incomingEnsured = ensureTabsIntegrity({
+          ...safeCurrent,
+          ...incoming,
+        });
+
+        const currentTabs = safeCurrent.tabs || [];
+        const existingTabIds = new Set(currentTabs.map((t) => t.id));
+        const newTabs: WorkspaceTab[] = [];
+        for (const t of incomingEnsured.tabs || []) {
+          if (!existingTabIds.has(t.id)) {
+            existingTabIds.add(t.id);
+            newTabs.push(t);
+          } else {
+            newTabs.push({
+              ...t,
+              id: `tab-imp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              name: `${t.name} (Импорт)`,
+            });
+          }
+        }
+
+        const mergedCategories = Array.from(
+          new Set([...(safeCurrent.mapCategories || []), ...(incoming.mapCategories || [])])
+        );
+
+        return ensureTabsIntegrity({
+          ...safeCurrent,
+          tabs: [...currentTabs, ...newTabs],
+          mapCategories: mergedCategories,
+          updatedAt: Date.now(),
+        });
+      },
+      (s) => s
+    );
+  }, [applyStateUpdate]);
+
   const duplicateTab = useCallback((tabId: string) => {
     applyStateUpdate(
       (prev) => {
@@ -924,6 +1030,9 @@ export function useTabletopSync() {
     // Tab actions
     switchTab,
     createTab,
+    createTabsFromMaps,
+    replaceOrUpdateMapAcrossTabs,
+    applyImportedSession,
     duplicateTab,
     closeTab,
     renameTab,

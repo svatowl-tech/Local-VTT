@@ -24,6 +24,7 @@ import {
 import { campaignService } from '../../services/campaignService';
 import { spatialDiceService } from '../../services/spatialDiceService';
 import { PolzaQuickInlineGenerator } from '../polza/PolzaQuickInlineGenerator';
+import { useAiConfig } from '../../services/aiConfigService';
 
 interface Props {
   party: CampaignPartyCharacter[];
@@ -34,6 +35,7 @@ export const CampaignPartyTreasuryTab: React.FC<Props> = ({ party, treasury }) =
   const [activeSubTab, setActiveSubTab] = useState<'party' | 'treasury'>('party');
   const [isCreatingChar, setIsCreatingChar] = useState(false);
   const [isCreatingItem, setIsCreatingItem] = useState(false);
+  const { isAiEnabled } = useAiConfig();
 
   // Coin Adjustment Form
   const [addGp, setAddGp] = useState<number>(100);
@@ -167,33 +169,35 @@ export const CampaignPartyTreasuryTab: React.FC<Props> = ({ party, treasury }) =
         )}
       </div>
 
-      {/* Быстрый генератор Polza AI для Героев и Сокровищ */}
-      <div className="bg-zinc-900/80 border border-amber-500/30 rounded-2xl p-3 shadow-md space-y-1.5">
-        <div className="flex items-center justify-between text-xs font-bold text-amber-400">
-          <span className="flex items-center gap-1.5">
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>
-              {activeSubTab === 'party'
-                ? 'ИИ-Генерация персонажа / спутника партии в Polza AI'
-                : 'ИИ-Генерация волшебного артефакта, сокровища или лута в Polza AI'}
+      {/* Быстрый ИИ-генератор для Героев и Сокровищ */}
+      {isAiEnabled && (
+        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-3 space-y-1.5">
+          <div className="flex items-center justify-between text-xs font-medium text-amber-400">
+            <span className="flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>
+                {activeSubTab === 'party'
+                  ? 'ИИ-генерация персонажа / спутника партии'
+                  : 'ИИ-генерация артефакта, сокровища или добычи'}
+              </span>
             </span>
-          </span>
-          <span className="text-[10px] text-zinc-400 font-normal">
-            {activeSubTab === 'party'
-              ? 'Сгенерирует анкету героя, характеристики и личный квест'
-              : 'Сгенерирует свойства артефакта, стоимость и описание'}
-          </span>
+            <span className="text-[11px] text-zinc-500 font-normal">
+              {activeSubTab === 'party'
+                ? 'Анкета героя, характеристики и личный квест'
+                : 'Свойства артефакта, стоимость и описание'}
+            </span>
+          </div>
+          <PolzaQuickInlineGenerator
+            entityType={activeSubTab === 'party' ? 'npc' : 'item'}
+            placeholder={
+              activeSubTab === 'party'
+                ? 'Промпт для персонажа (например: Паладин Огмы с амнезией, следопыт из Подтемья)...'
+                : 'Промпт для предмета/сокровища (например: Кольцо призрачного шага, Зачарованный плащ пламени)...'
+            }
+            buttonLabel={activeSubTab === 'party' ? 'Сгенерировать героя' : 'Сгенерировать артефакт'}
+          />
         </div>
-        <PolzaQuickInlineGenerator
-          entityType={activeSubTab === 'party' ? 'npc' : 'item'}
-          placeholder={
-            activeSubTab === 'party'
-              ? 'Промпт для персонажа (например: Паладин Огмы с амнезией, следопыт из Подтемья)...'
-              : 'Промпт для предмета/сокровища (например: Кольцо призрачного шага, Зачарованный плащ пламени)...'
-          }
-          buttonLabel={activeSubTab === 'party' ? 'Сгенерировать Героя' : 'Сгенерировать Артефакт'}
-        />
-      </div>
+      )}
 
       {/* 2. Модалка создания персонажа */}
       {isCreatingChar && (

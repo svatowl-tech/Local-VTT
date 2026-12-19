@@ -25,6 +25,7 @@ import { campaignService } from '../../services/campaignService';
 import { PolzaGenerateButton } from '../polza/PolzaGenerateButton';
 import { PolzaEntityContext } from '../../types/polzaTypes';
 import { PolzaQuickInlineGenerator } from '../polza/PolzaQuickInlineGenerator';
+import { useAiConfig } from '../../services/aiConfigService';
 
 interface Props {
   locations: CampaignLocation[];
@@ -42,6 +43,7 @@ export const CampaignLocationsTab: React.FC<Props> = ({
   const [filterStatus, setFilterStatus] = useState<ExplorationStatus | 'all'>('all');
   const [expandedLocId, setExpandedLocId] = useState<string | null>(locations[0]?.id || null);
   const [isCreating, setIsCreating] = useState(false);
+  const { isAiEnabled } = useAiConfig();
 
   // Form State
   const [name, setName] = useState('');
@@ -177,21 +179,23 @@ export const CampaignLocationsTab: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Быстрый генератор Polza AI для Атласа Локаций */}
-      <div className="bg-zinc-900/80 border border-amber-500/30 rounded-2xl p-3 shadow-md space-y-1.5">
-        <div className="flex items-center justify-between text-xs font-bold text-amber-400">
-          <span className="flex items-center gap-1.5">
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>ИИ-Генерация описания и районов локации в Polza AI</span>
-          </span>
-          <span className="text-[10px] text-zinc-400 font-normal">Сгенерирует тип, атмосферу, районы и ключевые точки</span>
+      {/* Быстрый ИИ-генератор для Атласа Локаций */}
+      {isAiEnabled && (
+        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-3 space-y-1.5">
+          <div className="flex items-center justify-between text-xs font-medium text-amber-400">
+            <span className="flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>ИИ-генерация описания и районов локации</span>
+            </span>
+            <span className="text-[11px] text-zinc-500 font-normal">Тип, атмосфера, районы и ключевые точки</span>
+          </div>
+          <PolzaQuickInlineGenerator
+            entityType="location"
+            placeholder="Промпт для локации (например: Древний затопленный храм, пиратская бухта, подземный город гномов)..."
+            buttonLabel="Сгенерировать локацию"
+          />
         </div>
-        <PolzaQuickInlineGenerator
-          entityType="location"
-          placeholder="Промпт для локации (например: Древний затопленный храм, пиратская бухта, подземный город гномов)..."
-          buttonLabel="Сгенерировать Локацию"
-        />
-      </div>
+      )}
 
       {/* Форма создания локации */}
       {isCreating && (

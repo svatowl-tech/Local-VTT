@@ -244,3 +244,56 @@ export async function deleteIDBMediaFile(mapId: string): Promise<void> {
     // Ignore error
   }
 }
+
+export async function getAllIDBBlobEntries(): Promise<Array<{ key: string; blob: Blob }>> {
+  try {
+    const db = await getDB();
+    if (!db) return [];
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(MEDIA_STORE, 'readonly');
+        const store = tx.objectStore(MEDIA_STORE);
+        const entries: Array<{ key: string; blob: Blob }> = [];
+        const req = store.openCursor();
+
+        req.onsuccess = (event) => {
+          const cursor = (event.target as IDBRequest<IDBCursorWithValue | null>).result;
+          if (cursor) {
+            if (cursor.value instanceof Blob) {
+              entries.push({ key: String(cursor.key), blob: cursor.value });
+            }
+            cursor.continue();
+          } else {
+            resolve(entries);
+          }
+        };
+
+        req.onerror = () => resolve(entries);
+      } catch {
+        resolve([]);
+      }
+    });
+  } catch {
+    return [];
+  }
+}
+
+export async function clearAllIDBMedia(): Promise<void> {
+  try {
+    const db = await getDB();
+    if (!db) return;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(MEDIA_STORE, 'readwrite');
+        const store = tx.objectStore(MEDIA_STORE);
+        const req = store.clear();
+        req.onsuccess = () => resolve();
+        req.onerror = () => resolve();
+      } catch {
+        resolve();
+      }
+    });
+  } catch {
+    // Ignore error
+  }
+}

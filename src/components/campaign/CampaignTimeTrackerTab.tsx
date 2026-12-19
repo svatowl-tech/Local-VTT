@@ -22,6 +22,7 @@ import { campaignService } from '../../services/campaignService';
 import { audioEngine } from '../../services/audioEngine';
 
 import { PolzaQuickInlineGenerator } from '../polza/PolzaQuickInlineGenerator';
+import { useAiConfig } from '../../services/aiConfigService';
 
 interface Props {
   time: CampaignTimeState;
@@ -29,6 +30,7 @@ interface Props {
 
 export const CampaignTimeTrackerTab: React.FC<Props> = ({ time }) => {
   const [customMinutes, setCustomMinutes] = useState<number>(30);
+  const { isAiEnabled } = useAiConfig();
 
   // Month names for Harptos / Standard Fantasy
   const monthNames = [
@@ -137,21 +139,23 @@ export const CampaignTimeTrackerTab: React.FC<Props> = ({ time }) => {
         </div>
       </div>
 
-      {/* Быстрый генератор Polza AI для событий Мастера */}
-      <div className="bg-zinc-900/80 border border-amber-500/30 rounded-2xl p-3 shadow-md space-y-1.5">
-        <div className="flex items-center justify-between text-xs font-bold text-amber-400">
-          <span className="flex items-center gap-1.5">
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>ИИ-Мастер: Быстрая генерация события, слуха или детали</span>
-          </span>
-          <span className="text-[10px] text-zinc-400 font-normal">Автоматически сохраняется в Кампанию & LoreWiki</span>
+      {/* Быстрый ИИ-генератор событий Мастера */}
+      {isAiEnabled && (
+        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-3 space-y-1.5">
+          <div className="flex items-center justify-between text-xs font-medium text-amber-400">
+            <span className="flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>ИИ-генерация события, слуха или детали</span>
+            </span>
+            <span className="text-[11px] text-zinc-500 font-normal">Сохраняется в кампанию и лор</span>
+          </div>
+          <PolzaQuickInlineGenerator
+            entityType="lore"
+            placeholder="Промпт для Мастера (например: Слухи в местной таверне, ночное случайное столкновение, аномальная погода)..."
+            buttonLabel="Сгенерировать событие"
+          />
         </div>
-        <PolzaQuickInlineGenerator
-          entityType="lore"
-          placeholder="Промпт для Мастера (например: Слухи в местной таверне, ночное случайное столкновение, аномальная погода)..."
-          buttonLabel="Сгенерировать в Polza AI"
-        />
-      </div>
+      )}
 
       {/* 2. Быстрые контроллеры времени и отдых */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">

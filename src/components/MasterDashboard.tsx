@@ -80,6 +80,7 @@ interface Props {
   onOpenSubmapTab?: (portalItem: MapItem) => void;
   onDuplicateMap?: (mapItem: MapItem) => void;
   onDeleteMap?: (mapId: string) => void;
+  onExternalFilesDrop?: (files: File[]) => void;
   vaultMapsCount?: number;
 }
 
@@ -118,6 +119,7 @@ export const MasterDashboard: React.FC<Props> = memo(({
   onOpenSubmapTab,
   onDuplicateMap,
   onDeleteMap,
+  onExternalFilesDrop,
   vaultMapsCount = 0,
 }) => {
   const [activeTool, setActiveTool] = useState<ActiveTool>('select');
@@ -635,6 +637,7 @@ export const MasterDashboard: React.FC<Props> = memo(({
             onOpenUploadModal={onOpenUploadModal}
             onOpenSubmapTab={onOpenSubmapTab}
             onOpenInitiative={onOpenInitiative}
+            onExternalFilesDrop={onExternalFilesDrop}
             fogBrushRadius={toolSettings.brushSize * 2}
           />
 

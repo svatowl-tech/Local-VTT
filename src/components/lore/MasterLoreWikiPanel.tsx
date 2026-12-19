@@ -32,7 +32,8 @@ import {
 import { PolzaGenerateButton } from '../polza/PolzaGenerateButton';
 import { PolzaJsonGenerateButton } from '../polza/PolzaJsonGenerateButton';
 import { PolzaQuickInlineGenerator } from '../polza/PolzaQuickInlineGenerator';
-import { PolzaEntityContext } from '../../types/polzaTypes';
+import { useAiConfig, runAiAssist } from '../../services/aiConfigService';
+import { AiAssistInlinePanel } from '../ai/AiAssistInlinePanel';
 
 interface Props {
   onPlaceLoreOnCanvas?: (item: WorldLoreItem) => void;
@@ -69,6 +70,42 @@ export const MasterLoreWikiPanel: React.FC<Props> = ({
 
   // Toast
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const { isAiEnabled } = useAiConfig();
+  const [loreAiPanel, setLoreAiPanel] = useState<{
+    task: 'lore_translate' | 'lore_summarize';
+    title: string;
+    loading: boolean;
+    text?: string;
+    error?: string;
+    controller?: AbortController;
+  } | null>(null);
+
+  const runLoreAssist = async (task: 'lore_translate' | 'lore_summarize') => {
+    if (!selectedItem) return;
+    loreAiPanel?.controller?.abort();
+    const controller = new AbortController();
+    const panelTitle = task === 'lore_translate' ? 'Перевод на русский' : 'Краткий пересказ';
+    setLoreAiPanel({ task, title: panelTitle, loading: true, controller });
+    try {
+      const res = await runAiAssist(
+        task,
+        {
+          name: selectedItem.name,
+          description: selectedItem.content || selectedItem.summary || '',
+        },
+        { targetLanguage: 'русский', signal: controller.signal }
+      );
+      if (controller.signal.aborted) return;
+      if (res.success && res.text) {
+        setLoreAiPanel({ task, title: panelTitle, loading: false, text: res.text });
+      } else {
+        setLoreAiPanel({ task, title: panelTitle, loading: false, error: res.error || 'Не удалось обработать текст' });
+      }
+    } catch (err: any) {
+      if (err?.name === 'AbortError') return;
+      setLoreAiPanel({ task, title: panelTitle, loading: false, error: err?.message || 'Ошибка сети' });
+    }
+  };
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -262,7 +299,7 @@ export const MasterLoreWikiPanel: React.FC<Props> = ({
             ))}
           </select>
 
-          {/* Polza AI JSON Generator */}
+          {/* Custom API AI JSON Generator */}
           <PolzaJsonGenerateButton
             entityType={selectedCategory === 'npc_figure' ? 'npc' : selectedCategory === 'settlement' ? 'location' : 'lore'}
             initialOptions={{
@@ -270,9 +307,9 @@ export const MasterLoreWikiPanel: React.FC<Props> = ({
             }}
             onGenerated={async () => {
               await loadItems();
-              showToast('Запись от Polza AI успешно добавлена в лор!');
+              showToast('Запись успешно добавлена в лор');
             }}
-            label="Сгенерировать в Polza AI"
+            label="Сгенерировать через ИИ"
           />
 
           {/* Create Article / NPC Button */}
@@ -326,48 +363,50 @@ export const MasterLoreWikiPanel: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Category-Specific Polza AI Fast Inline Generator */}
-      <div className="px-3 py-2 bg-gradient-to-r from-amber-500/10 via-zinc-900 to-amber-500/10 border-b border-amber-500/20 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center space-x-1.5 text-xs font-bold text-amber-300 shrink-0">
-          <Sparkles className="w-4 h-4 text-amber-400 animate-pulse" />
-          <span>Быстрая генерация в Лор Вики:</span>
-        </div>
+      {/* Category-Specific Custom API AI Fast Inline Generator */}
+      {isAiEnabled && (
+        <div className="px-3 py-2 bg-zinc-900 border-b border-zinc-800 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center space-x-1.5 text-xs font-medium text-amber-300 shrink-0">
+            <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+            <span>Быстрая генерация в Лор Вики:</span>
+          </div>
 
-        <div className="flex-1 max-w-xl">
-          <PolzaQuickInlineGenerator
-            entityType={
-              selectedCategory === 'settlement'
-                ? 'location'
-                : selectedCategory === 'npc_figure'
-                ? 'npc'
-                : 'lore'
-            }
-            initialOptions={{
-              worldId: selectedWorldId,
-              loreCategory: selectedCategory === 'all' ? 'world_overview' : selectedCategory,
-            }}
-            placeholder={
-              selectedCategory === 'settlement'
-                ? 'Название города, столицы или региона...'
-                : selectedCategory === 'npc_figure'
-                ? 'Имя НИП, раса, должность или роль...'
-                : selectedCategory === 'faction_cult'
-                ? 'Название фракции, клана или культа...'
-                : selectedCategory === 'demographics_race'
-                ? 'Название и особенность древней расы...'
-                : 'Концепт божества, города, НИП или предания...'
-            }
-            buttonLabel="Сгенерировать в Вики"
-            onGenerated={async (result) => {
-              await loadItems();
-              if (result.loreItem) {
-                setSelectedItem(result.loreItem);
+          <div className="flex-1 max-w-xl">
+            <PolzaQuickInlineGenerator
+              entityType={
+                selectedCategory === 'settlement'
+                  ? 'location'
+                  : selectedCategory === 'npc_figure'
+                  ? 'npc'
+                  : 'lore'
               }
-              showToast(`✓ "${result.name}" добавлена в вашу Вики!`);
-            }}
-          />
+              initialOptions={{
+                worldId: selectedWorldId,
+                loreCategory: selectedCategory === 'all' ? 'world_overview' : selectedCategory,
+              }}
+              placeholder={
+                selectedCategory === 'settlement'
+                  ? 'Название города, столицы или региона...'
+                  : selectedCategory === 'npc_figure'
+                  ? 'Имя НИП, раса, должность или роль...'
+                  : selectedCategory === 'faction_cult'
+                  ? 'Название фракции, клана или культа...'
+                  : selectedCategory === 'demographics_race'
+                  ? 'Название и особенность древней расы...'
+                  : 'Концепт божества, города, НИП или предания...'
+              }
+              buttonLabel="Сгенерировать в Вики"
+              onGenerated={async (result) => {
+                await loadItems();
+                if (result.loreItem) {
+                  setSelectedItem(result.loreItem);
+                }
+                showToast(`"${result.name}" добавлена в вашу Вики`);
+              }}
+            />
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Split Content Body */}
       <div className="flex-1 flex min-h-0 divide-x divide-zinc-800/80 overflow-hidden">
@@ -467,7 +506,27 @@ export const MasterLoreWikiPanel: React.FC<Props> = ({
                   )}
                 </div>
 
-                <div className="flex items-center space-x-2 shrink-0">
+                <div className="flex flex-wrap items-center justify-end gap-1.5 shrink-0">
+                  {isAiEnabled && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => void runLoreAssist('lore_translate')}
+                        className="px-2 py-1 rounded-md border border-zinc-700 bg-zinc-950 hover:bg-zinc-800 text-[11px] font-medium text-zinc-200 cursor-pointer"
+                        title="Перевести текст статьи на русский язык"
+                      >
+                        Перевести
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void runLoreAssist('lore_summarize')}
+                        className="px-2 py-1 rounded-md border border-zinc-700 bg-zinc-950 hover:bg-zinc-800 text-[11px] font-medium text-zinc-200 cursor-pointer"
+                        title="Сделать краткий пересказ статьи"
+                      >
+                        Пересказ
+                      </button>
+                    </>
+                  )}
                   <PolzaGenerateButton
                     entity={{
                       type: selectedItem.category === 'settlement' ? 'location' : selectedItem.category === 'npc_figure' ? 'npc' : 'lore',
@@ -483,13 +542,13 @@ export const MasterLoreWikiPanel: React.FC<Props> = ({
                       setSelectedItem(updated);
                       await worldLoreService.saveItem(updated);
                       await loadItems();
-                      showToast(`Арт Polza AI сохранён в статью «${selectedItem.name}»`);
+                      showToast(`Иллюстрация сохранена в статью «${selectedItem.name}»`);
                     }}
                     onPlaceOnTable={
                       onPlaceImageOnCanvas
                         ? (imgUrl) => {
                             onPlaceImageOnCanvas(imgUrl, selectedItem.name);
-                            showToast(`Арт «${selectedItem.name}» выведен на стол`);
+                            showToast(`Иллюстрация «${selectedItem.name}» выведена на стол`);
                           }
                         : undefined
                     }
@@ -545,6 +604,41 @@ export const MasterLoreWikiPanel: React.FC<Props> = ({
                   )}
                 </div>
               </div>
+
+              {isAiEnabled && loreAiPanel && (
+                <AiAssistInlinePanel
+                  title={`${loreAiPanel.title}: ${selectedItem.name}`}
+                  isLoading={loreAiPanel.loading}
+                  error={loreAiPanel.error}
+                  text={loreAiPanel.text}
+                  onRetry={() => void runLoreAssist(loreAiPanel.task)}
+                  onCancel={() => {
+                    loreAiPanel.controller?.abort();
+                    setLoreAiPanel(null);
+                  }}
+                  onApply={async (text) => {
+                    if (loreAiPanel.task === 'lore_summarize') {
+                      const updated: WorldLoreItem = { ...selectedItem, summary: text };
+                      setSelectedItem(updated);
+                      await worldLoreService.saveItem(updated);
+                      await loadItems();
+                      showToast('Краткий пересказ сохранён в описание статьи');
+                    } else {
+                      const updated: WorldLoreItem = {
+                        ...selectedItem,
+                        content: `${selectedItem.content || ''}\n\n---\n${text}`.trim(),
+                      };
+                      setSelectedItem(updated);
+                      await worldLoreService.saveItem(updated);
+                      await loadItems();
+                      showToast('Перевод добавлен к тексту статьи');
+                    }
+                    setLoreAiPanel(null);
+                  }}
+                  applyLabel={loreAiPanel.task === 'lore_summarize' ? 'Сохранить в краткое' : 'Добавить к статье'}
+                  onClose={() => setLoreAiPanel(null)}
+                />
+              )}
 
               {/* Article Image Banner if present */}
               {Boolean(selectedItem.imageUrl && selectedItem.imageUrl.trim()) && (

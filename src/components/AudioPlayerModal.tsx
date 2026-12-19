@@ -2,8 +2,9 @@ import React, { useState, useEffect, useRef } from 'react';
 import { audioEngine } from '../services/audioEngine';
 import { AudioPlaylist, AudioTrack } from '../types';
 import { FloatingWindow } from './FloatingWindow';
-import { uploadAssetToServer, uploadBatchAssetsToServer, uploadZipLibraryToServer } from '../services/apiClient';
+import { uploadBatchAssetsToServer, uploadZipLibraryToServer } from '../services/apiClient';
 import { diskAssetAutoSync } from '../services/diskAssetAutoSync';
+import { YouTubeAudioImportWidget } from './library/YouTubeAudioImportWidget';
 import {
   Music,
   Play,
@@ -54,11 +55,14 @@ export const AudioPlayerModal: React.FC<Props> = ({
 
   // Track upload / URL addition state
   const [isAddingTrack, setIsAddingTrack] = useState<boolean>(false);
+  const [isYouTubePanelOpen, setIsYouTubePanelOpen] = useState<boolean>(false);
+  const [isDragOverTracks, setIsDragOverTracks] = useState<boolean>(false);
   const [trackTitleInput, setTrackTitleInput] = useState<string>('');
   const [trackUrlInput, setTrackUrlInput] = useState<string>('');
   const [isUploading, setIsUploading] = useState<boolean>(false);
   const [uploadStatus, setUploadStatus] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const dragCounterRef = useRef<number>(0);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -133,12 +137,8 @@ export const AudioPlayerModal: React.FC<Props> = ({
     setIsAddingTrack(false);
   };
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const rawFiles = e.target.files;
-    if (!rawFiles || rawFiles.length === 0 || !selectedPlaylist) return;
-
-    const files = Array.from(rawFiles);
-    const playlistId = selectedPlaylist.id;
+  const uploadAudioFilesToPlaylist = async (files: File[]) => {
+    if (!files || files.length === 0 || !selectedPlaylist) return;
     const playlistName = selectedPlaylist.name || 'Custom';
 
     setIsUploading(true);
@@ -146,7 +146,20 @@ export const AudioPlayerModal: React.FC<Props> = ({
 
     try {
       const zipFiles = files.filter((f) => f.name.toLowerCase().endsWith('.zip'));
-      const audioFiles = files.filter((f) => !f.name.toLowerCase().endsWith('.zip'));
+      const audioFiles = files.filter((f) => {
+        const name = f.name.toLowerCase();
+        if (name.endsWith('.zip')) return false;
+        return (
+          f.type.startsWith('audio/') ||
+          /\.(mp3|wav|ogg|flac|m4a|aac|opus|webm)$/i.test(name)
+        );
+      });
+
+      if (zipFiles.length === 0 && audioFiles.length === 0) {
+        setUploadStatus('Не найдено поддерживаемых аудиофайлов или ZIP-архивов');
+        setTimeout(() => setUploadStatus(null), 4000);
+        return;
+      }
 
       for (const zf of zipFiles) {
         setUploadStatus(`Распаковка архива «${zf.name}» в плейлист «${playlistName}»...`);
@@ -180,6 +193,39 @@ export const AudioPlayerModal: React.FC<Props> = ({
       if (fileInputRef.current) fileInputRef.current.value = '';
       setIsAddingTrack(false);
     }
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const rawFiles = e.target.files;
+    if (!rawFiles || rawFiles.length === 0) return;
+    await uploadAudioFilesToPlaylist(Array.from(rawFiles));
+  };
+
+  const handleTracksDragEnter = (e: React.DragEvent) => {
+    if (!e.dataTransfer.types.includes('Files')) return;
+    e.preventDefault();
+    dragCounterRef.current += 1;
+    setIsDragOverTracks(true);
+  };
+
+  const handleTracksDragOver = (e: React.DragEvent) => {
+    if (!e.dataTransfer.types.includes('Files')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  };
+
+  const handleTracksDragLeave = (e: React.DragEvent) => {
+    if (!e.dataTransfer.types.includes('Files')) return;
+    dragCounterRef.current = Math.max(0, dragCounterRef.current - 1);
+    if (dragCounterRef.current === 0) setIsDragOverTracks(false);
+  };
+
+  const handleTracksDrop = async (e: React.DragEvent) => {
+    if (!e.dataTransfer.files || e.dataTransfer.files.length === 0) return;
+    e.preventDefault();
+    dragCounterRef.current = 0;
+    setIsDragOverTracks(false);
+    await uploadAudioFilesToPlaylist(Array.from(e.dataTransfer.files));
   };
 
   return (
@@ -303,7 +349,7 @@ export const AudioPlayerModal: React.FC<Props> = ({
                         </div>
 
                         {isActive && isPlaying ? (
-                          <div className="w-2.5 h-2.5 rounded-full bg-amber-400 animate-ping shrink-0" />
+                          <Volume2 className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                         ) : (
                           <Play className="w-3.5 h-3.5 text-zinc-500 group-hover:text-amber-400 transition-colors shrink-0" />
                         )}
@@ -329,26 +375,63 @@ export const AudioPlayerModal: React.FC<Props> = ({
             </div>
 
             {/* Right Main Content: Selected Playlist Tracks */}
-            <div className="flex-1 flex flex-col bg-zinc-900/40 overflow-hidden">
+            <div
+              onDragEnter={handleTracksDragEnter}
+              onDragOver={handleTracksDragOver}
+              onDragLeave={handleTracksDragLeave}
+              onDrop={handleTracksDrop}
+              className="flex-1 flex flex-col bg-zinc-900/40 overflow-hidden relative"
+            >
+              {isDragOverTracks && selectedPlaylist && (
+                <div className="absolute inset-3 z-30 border-2 border-dashed border-amber-400 bg-zinc-950/90 rounded-2xl flex flex-col items-center justify-center text-center pointer-events-none gap-2 p-6">
+                  <Upload className="w-8 h-8 text-amber-400" />
+                  <div className="text-sm font-bold text-zinc-100">
+                    Отпустите аудиофайлы или ZIP-архив
+                  </div>
+                  <div className="text-xs text-zinc-400">
+                    Файлы сохранятся на сервере в плейлист «{selectedPlaylist.name}»
+                  </div>
+                </div>
+              )}
+
               {/* Selected Playlist Header Banner */}
               {selectedPlaylist && (
-                <div className="px-6 py-4 bg-zinc-950/60 border-b border-zinc-800 flex items-center justify-between shrink-0">
-                  <div className="flex items-center space-x-3">
-                    <span className="text-3xl">{selectedPlaylist.icon || '🎵'}</span>
-                    <div>
-                      <h3 className="font-bold text-lg text-zinc-100 flex items-center space-x-2">
-                        <span>{selectedPlaylist.name}</span>
+                <div className="px-6 py-4 bg-zinc-950/60 border-b border-zinc-800 flex items-center justify-between gap-3 shrink-0 flex-wrap">
+                  <div className="flex items-center space-x-3 min-w-0">
+                    <span className="text-3xl shrink-0">{selectedPlaylist.icon || '🎵'}</span>
+                    <div className="min-w-0">
+                      <h3 className="font-bold text-lg text-zinc-100 truncate">
+                        {selectedPlaylist.name}
                       </h3>
-                      <p className="text-xs text-zinc-400 max-w-xl">
-                        {selectedPlaylist.description || 'Нажмите для мгновенного воспроизведения всех треков в случайном порядке.'}
+                      <p className="text-xs text-zinc-400 max-w-xl truncate">
+                        {selectedPlaylist.description || 'Перетащите MP3/WAV/OGG/ZIP сюда для загрузки.'}
                       </p>
                     </div>
                   </div>
 
-                  <div className="flex items-center space-x-2">
+                  <div className="flex items-center space-x-2 shrink-0 flex-wrap gap-y-1">
                     <button
-                      onClick={() => setIsAddingTrack(true)}
-                      className="px-3.5 py-1.5 bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 border border-amber-500/30 font-bold rounded-xl text-xs transition-all flex items-center space-x-1.5"
+                      onClick={() => {
+                        setIsYouTubePanelOpen((v) => !v);
+                        setIsAddingTrack(false);
+                      }}
+                      className={`px-3 py-1.5 border font-semibold rounded-xl text-xs transition-colors flex items-center space-x-1.5 cursor-pointer ${
+                        isYouTubePanelOpen
+                          ? 'bg-amber-500/20 text-amber-300 border-amber-500/50'
+                          : 'bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border-zinc-700'
+                      }`}
+                      title="Скачать трек или плейлист с YouTube / YouTube Music на сервер"
+                    >
+                      <Radio className="w-3.5 h-3.5 text-amber-400" />
+                      <span>YouTube</span>
+                    </button>
+
+                    <button
+                      onClick={() => {
+                        setIsAddingTrack((v) => !v);
+                        setIsYouTubePanelOpen(false);
+                      }}
+                      className="px-3 py-1.5 bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 border border-amber-500/30 font-bold rounded-xl text-xs transition-colors flex items-center space-x-1.5 cursor-pointer"
                     >
                       <Plus className="w-4 h-4" />
                       <span>Добавить трек</span>
@@ -356,12 +439,26 @@ export const AudioPlayerModal: React.FC<Props> = ({
 
                     <button
                       onClick={() => audioEngine.playPlaylist(selectedPlaylist.id)}
-                      className="px-4 py-1.5 bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold rounded-xl text-xs transition-all shadow-md flex items-center space-x-1.5 active:scale-95"
+                      className="px-3.5 py-1.5 bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold rounded-xl text-xs transition-colors shadow-md flex items-center space-x-1.5 active:scale-95 cursor-pointer"
                     >
                       <Play className="w-4 h-4 fill-current" />
-                      <span>Запустить плейлист</span>
+                      <span>Запустить</span>
                     </button>
                   </div>
+                </div>
+              )}
+
+              {isYouTubePanelOpen && selectedPlaylist && (
+                <div className="p-3 bg-zinc-950/90 border-b border-zinc-800 shrink-0">
+                  <YouTubeAudioImportWidget
+                    defaultFolderName={selectedPlaylist.name}
+                    compact
+                    onClose={() => setIsYouTubePanelOpen(false)}
+                    onCompleted={(targetFolder) => {
+                      setUploadStatus(`Плейлист с YouTube сохранён в music/${targetFolder}`);
+                      setTimeout(() => setUploadStatus(null), 5000);
+                    }}
+                  />
                 </div>
               )}
 

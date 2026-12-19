@@ -102,24 +102,14 @@ export const AiEndpointConfigBar: React.FC<AiEndpointConfigBarProps> = ({
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5 flex-wrap">
               <span className="text-[11px] font-semibold text-zinc-200 group-hover:text-amber-300 transition-colors">
-                OpenAI API
+                Custom API
               </span>
               <span className="text-[11px] font-mono text-zinc-400 truncate max-w-[210px] sm:max-w-[260px]">
                 {normalizedPreview}
               </span>
-              {isLocal ? (
-                <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-                  Локально
-                </span>
-              ) : hasAnyKey ? (
-                <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30">
-                  Ключ задан
-                </span>
-              ) : (
-                <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">
-                  Без ключа
-                </span>
-              )}
+              <span className="text-[11px] text-zinc-500">
+                · {isLocal ? 'Локально' : hasAnyKey ? 'Ключ задан' : 'Без ключа'}
+              </span>
             </div>
           </div>
           {isExpanded ? (

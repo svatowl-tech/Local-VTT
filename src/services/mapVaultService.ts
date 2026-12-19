@@ -445,6 +445,27 @@ class MapVaultService {
       return { success: false, count: 0, error: e?.message || 'Ошибка парсинга JSON.' };
     }
   }
+
+  public applyBackupVaultData(
+    incomingItems: MapVaultItem[],
+    incomingCategories: string[],
+    mode: 'merge' | 'replace'
+  ): void {
+    const safeItems = Array.isArray(incomingItems) ? incomingItems : [];
+    const safeCats = Array.isArray(incomingCategories) ? incomingCategories : [];
+
+    if (mode === 'replace') {
+      this.items = this.mergeWithBuiltins(safeItems);
+      this.categories = Array.from(new Set([...DEFAULT_VAULT_CATEGORIES, ...safeCats]));
+    } else {
+      const existingIds = new Set(this.items.map((i) => i.id));
+      const newOnes = safeItems.filter((i) => i && i.id && !existingIds.has(i.id));
+      this.items = this.mergeWithBuiltins([...newOnes, ...this.items]);
+      this.categories = Array.from(new Set([...this.categories, ...DEFAULT_VAULT_CATEGORIES, ...safeCats]));
+    }
+
+    this.persist();
+  }
 }
 
 export const mapVaultService = new MapVaultService();

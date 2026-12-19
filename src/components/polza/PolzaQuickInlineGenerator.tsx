@@ -4,6 +4,7 @@ import { PolzaEntityType, PolzaDataGenOptions } from '../../types/polzaTypes';
 import { polzaEntityAdapterService, AdaptedPolzaEntityResult } from '../../services/polzaEntityAdapterService';
 import { playUniversalSfx } from '../../utils/sfxAudio';
 import { PolzaJsonModal } from './PolzaJsonModal';
+import { useAiConfig, requestOpenAiSettings } from '../../services/aiConfigService';
 
 interface PolzaQuickInlineGeneratorProps {
   entityType: PolzaEntityType | 'prop' | string;
@@ -31,6 +32,9 @@ export const PolzaQuickInlineGenerator: React.FC<PolzaQuickInlineGeneratorProps>
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isAdvancedModalOpen, setIsAdvancedModalOpen] = useState<boolean>(false);
+  const { isAiEnabled } = useAiConfig();
+
+  if (!isAiEnabled) return null;
 
   const handleGenerate = async () => {
     if (isGenerating) return;
@@ -124,8 +128,8 @@ export const PolzaQuickInlineGenerator: React.FC<PolzaQuickInlineGeneratorProps>
         {/* Gear icon for optional advanced modal */}
         <button
           type="button"
-          onClick={() => setIsAdvancedModalOpen(true)}
-          title="Настройки AI эндпоинта (OpenAI / Ollama / Модели / JSON)"
+          onClick={requestOpenAiSettings}
+          title="Настройки «ИИ-провайдер (Custom API)»"
           className="p-1.5 rounded-xl bg-zinc-900 border border-zinc-800 hover:border-zinc-700 text-zinc-400 hover:text-amber-400 transition-colors cursor-pointer shrink-0"
         >
           <Settings className="w-3.5 h-3.5" />

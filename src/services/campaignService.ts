@@ -472,6 +472,97 @@ class CampaignService {
     this.saveState();
   }
 
+  public async applyBackupCampaignData(
+    activeCampaign: Partial<CampaignState> | null | undefined,
+    extraCampaigns: CampaignState[] = [],
+    mode: 'merge' | 'replace' = 'merge'
+  ): Promise<void> {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      if (mode === 'replace') {
+        const listStr = localStorage.getItem('aethermap_campaign_list_fallback');
+        if (listStr) {
+          try {
+            const oldList = JSON.parse(listStr);
+            if (Array.isArray(oldList)) {
+              oldList.forEach((c: any) => {
+                if (c?.id) localStorage.removeItem(`aethermap_campaign_${c.id}`);
+              });
+            }
+          } catch {
+            // ignore
+          }
+        }
+        localStorage.removeItem('aethermap_campaign_list_fallback');
+      }
+
+      if (Array.isArray(extraCampaigns) && extraCampaigns.length > 0) {
+        try {
+          const existingStr = localStorage.getItem('aethermap_campaign_list_fallback');
+          const list: any[] = existingStr ? JSON.parse(existingStr) : [];
+          for (const c of extraCampaigns) {
+            if (!c || !c.id) continue;
+            localStorage.setItem(`aethermap_campaign_${c.id}`, JSON.stringify(c));
+            if (!list.some((item) => item.id === c.id)) {
+              list.push({
+                id: c.id,
+                name: c.name,
+                system: c.system,
+                worldName: c.worldName,
+                updatedAt: c.updatedAt || Date.now(),
+              });
+            }
+          }
+          localStorage.setItem('aethermap_campaign_list_fallback', JSON.stringify(list));
+        } catch {
+          // ignore quota error
+        }
+      }
+    }
+
+    if (activeCampaign && typeof activeCampaign === 'object') {
+      if (mode === 'replace') {
+        this.applyLoadedState(activeCampaign);
+        this.saveState();
+      } else {
+        const mergedQuests = [
+          ...this.state.quests,
+          ...(activeCampaign.quests || []).filter((q) => !this.state.quests.some((eq) => eq.id === q.id)),
+        ];
+        const mergedNpcs = [
+          ...this.state.npcs,
+          ...(activeCampaign.npcs || []).filter((n) => !this.state.npcs.some((en) => en.id === n.id)),
+        ];
+        const mergedLocs = [
+          ...this.state.locations,
+          ...(activeCampaign.locations || []).filter((l) => !this.state.locations.some((el) => el.id === l.id)),
+        ];
+        const mergedSessions = [
+          ...this.state.sessions,
+          ...(activeCampaign.sessions || []).filter((s) => !this.state.sessions.some((es) => es.id === s.id)),
+        ];
+        const mergedFactions = [
+          ...this.state.factions,
+          ...(activeCampaign.factions || []).filter((f) => !this.state.factions.some((ef) => ef.id === f.id)),
+        ];
+        const mergedParty = [
+          ...this.state.party,
+          ...(activeCampaign.party || []).filter((p) => !this.state.party.some((ep) => ep.id === p.id)),
+        ];
+        this.state = {
+          ...this.state,
+          quests: mergedQuests,
+          npcs: mergedNpcs,
+          locations: mergedLocs,
+          sessions: mergedSessions,
+          factions: mergedFactions,
+          party: mergedParty,
+          updatedAt: Date.now(),
+        };
+        this.saveState();
+      }
+    }
+  }
+
   // ==========================================
   // 1. TIME & CALENDAR ENGINE
   // ==========================================

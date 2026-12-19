@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { WorkspaceTab, MapVaultItem } from '../types';
 import { mapVaultService } from '../services/mapVaultService';
+import { useAiConfig, runAiAssist } from '../services/aiConfigService';
+import { AiAssistInlinePanel } from './ai/AiAssistInlinePanel';
 import {
   FolderArchive,
   Save,
@@ -29,6 +31,7 @@ export const SaveTabToVaultModal: React.FC<Props> = ({
   currentTab,
   onSaved,
 }) => {
+  const { isAiEnabled } = useAiConfig();
   const [name, setName] = useState('');
   const [category, setCategory] = useState('Пользовательские');
   const [newCategoryName, setNewCategoryName] = useState('');
@@ -36,6 +39,14 @@ export const SaveTabToVaultModal: React.FC<Props> = ({
   const [description, setDescription] = useState('');
   const [tagsInput, setTagsInput] = useState('');
   const [savedSuccess, setSavedSuccess] = useState(false);
+
+  const [isAiLoading, setIsAiLoading] = useState(false);
+  const [aiPanel, setAiPanel] = useState<{
+    type: 'title' | 'description';
+    result: any;
+    error: string | null;
+  } | null>(null);
+  const [aiAbortController, setAiAbortController] = useState<AbortController | null>(null);
 
   const categories = mapVaultService.getCategories();
 
@@ -47,6 +58,7 @@ export const SaveTabToVaultModal: React.FC<Props> = ({
       setDescription(currentTab.notes || '');
       setTagsInput(primaryMap?.category ? `${primaryMap.category}, сцена` : 'сцена, локация');
       setSavedSuccess(false);
+      setAiPanel(null);
     }
   }, [isOpen, currentTab]);
 
@@ -55,6 +67,74 @@ export const SaveTabToVaultModal: React.FC<Props> = ({
   const stats = mapVaultService.computeStats(currentTab);
   const primaryMap = (currentTab.maps || []).find((m) => m.id === currentTab.activeMapId) || currentTab.maps?.[0];
   const previewImg = (primaryMap?.thumbnailUrl || primaryMap?.url || '').trim();
+
+  const handleGenerateTitle = async () => {
+    if (!isAiEnabled || isAiLoading) return;
+    const controller = new AbortController();
+    setAiAbortController(controller);
+    setIsAiLoading(true);
+    setAiPanel({ type: 'title', result: null, error: null });
+    try {
+      const res = await runAiAssist(
+        'scene_title',
+        {
+          currentTitle: name,
+          category,
+          tabName: currentTab.name,
+          mapCount: currentTab.maps?.length || 0,
+          notes: description,
+        },
+        controller.signal
+      );
+      setAiPanel({ type: 'title', result: res, error: null });
+    } catch (err: any) {
+      if (err.name !== 'AbortError') {
+        setAiPanel({ type: 'title', result: null, error: err.message || 'Ошибка генерации названия' });
+      }
+    } finally {
+      setIsAiLoading(false);
+      setAiAbortController(null);
+    }
+  };
+
+  const handleGenerateDescription = async () => {
+    if (!isAiEnabled || isAiLoading) return;
+    const controller = new AbortController();
+    setAiAbortController(controller);
+    setIsAiLoading(true);
+    setAiPanel({ type: 'description', result: null, error: null });
+    try {
+      const res = await runAiAssist(
+        'scene_description',
+        {
+          title: name,
+          category,
+          notes: description,
+          mapCount: currentTab.maps?.length || 0,
+        },
+        controller.signal
+      );
+      setAiPanel({ type: 'description', result: res, error: null });
+    } catch (err: any) {
+      if (err.name !== 'AbortError') {
+        setAiPanel({ type: 'description', result: null, error: err.message || 'Ошибка генерации описания' });
+      }
+    } finally {
+      setIsAiLoading(false);
+      setAiAbortController(null);
+    }
+  };
+
+  const handleApplyAi = (text: string) => {
+    if (!aiPanel) return;
+    if (aiPanel.type === 'title') {
+      const firstLine = text.split('\n')[0].replace(/^["'«»\s\d.-]+/, '').trim();
+      if (firstLine) setName(firstLine);
+    } else {
+      setDescription(text.trim());
+    }
+    setAiPanel(null);
+  };
 
   const handleAddCategory = () => {
     if (newCategoryName.trim()) {
@@ -107,8 +187,8 @@ export const SaveTabToVaultModal: React.FC<Props> = ({
             <div>
               <h2 className="text-base font-bold text-zinc-100 flex items-center space-x-2">
                 <span>Сохранить сцену в Хранилище</span>
-                <span className="px-2 py-0.5 bg-amber-500/10 border border-amber-500/30 text-amber-300 text-[10px] rounded-full font-mono">
-                  Map Object
+                <span className="text-[11px] text-zinc-400 font-mono">
+                  (Сцена и объекты)
                 </span>
               </h2>
               <p className="text-xs text-zinc-400">
@@ -172,9 +252,23 @@ export const SaveTabToVaultModal: React.FC<Props> = ({
           <div className="space-y-4">
             {/* Title */}
             <div>
-              <label className="block text-xs font-medium text-zinc-300 mb-1.5">
-                Название карты / локации <span className="text-amber-400">*</span>
-              </label>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="text-xs font-medium text-zinc-300">
+                  Название карты / локации <span className="text-amber-400">*</span>
+                </label>
+                {isAiEnabled && (
+                  <button
+                    type="button"
+                    onClick={handleGenerateTitle}
+                    disabled={isAiLoading}
+                    className="text-[11px] text-amber-400 hover:text-amber-300 flex items-center gap-1 cursor-pointer disabled:opacity-50 transition-colors"
+                    title="Сгенерировать атмосферное название сцены"
+                  >
+                    <Sparkles className="w-3 h-3" />
+                    <span>Придумать название</span>
+                  </button>
+                )}
+              </div>
               <input
                 type="text"
                 value={name}
@@ -233,10 +327,24 @@ export const SaveTabToVaultModal: React.FC<Props> = ({
 
             {/* Description & Master Notes */}
             <div>
-              <label className="block text-xs font-medium text-zinc-300 mb-1.5 flex items-center space-x-1.5">
-                <FileText className="w-3.5 h-3.5 text-zinc-400" />
-                <span>Заметки Мастера к локации</span>
-              </label>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="text-xs font-medium text-zinc-300 flex items-center space-x-1.5">
+                  <FileText className="w-3.5 h-3.5 text-zinc-400" />
+                  <span>Заметки Мастера к локации</span>
+                </label>
+                {isAiEnabled && (
+                  <button
+                    type="button"
+                    onClick={handleGenerateDescription}
+                    disabled={isAiLoading}
+                    className="text-[11px] text-amber-400 hover:text-amber-300 flex items-center gap-1 cursor-pointer disabled:opacity-50 transition-colors"
+                    title="Сгенерировать атмосферное описание сцены"
+                  >
+                    <Sparkles className="w-3 h-3" />
+                    <span>Описание сцены</span>
+                  </button>
+                )}
+              </div>
               <textarea
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
@@ -245,6 +353,25 @@ export const SaveTabToVaultModal: React.FC<Props> = ({
                 className="w-full px-3 py-2 bg-zinc-950 border border-zinc-700 rounded-xl text-zinc-100 text-xs focus:outline-none focus:border-amber-500 resize-none"
               />
             </div>
+
+            {/* AI Assistant Output Panel */}
+            {aiPanel && (
+              <AiAssistInlinePanel
+                title={aiPanel.type === 'title' ? 'Варианты названия' : 'Описание сцены'}
+                isLoading={isAiLoading}
+                error={aiPanel.error}
+                text={aiPanel.result?.text || (typeof aiPanel.result === 'string' ? aiPanel.result : '')}
+                onCancel={() => {
+                  aiAbortController?.abort();
+                  setIsAiLoading(false);
+                  setAiPanel(null);
+                }}
+                onRetry={aiPanel.type === 'title' ? handleGenerateTitle : handleGenerateDescription}
+                onApply={(text) => handleApplyAi(text)}
+                applyLabel={aiPanel.type === 'title' ? 'Вставить название' : 'Вставить в заметки'}
+                onClose={() => setAiPanel(null)}
+              />
+            )}
 
             {/* Tags */}
             <div>

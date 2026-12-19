@@ -32,6 +32,8 @@ import { campaignService } from '../../services/campaignService';
 import { PolzaGenerateButton } from '../polza/PolzaGenerateButton';
 import { PolzaEntityContext } from '../../types/polzaTypes';
 import { PolzaQuickInlineGenerator } from '../polza/PolzaQuickInlineGenerator';
+import { useAiConfig, runAiAssist } from '../../services/aiConfigService';
+import { AiAssistInlinePanel } from '../ai/AiAssistInlinePanel';
 
 interface Props {
   npcs: CampaignNpc[];
@@ -53,6 +55,42 @@ export const CampaignNpcRelationshipTab: React.FC<Props> = ({
   onOpenLoreImport,
 }) => {
   const [viewMode, setViewMode] = useState<'cards' | 'web'>('web');
+  const { isAiEnabled } = useAiConfig();
+  const [dialoguePanel, setDialoguePanel] = useState<{
+    npcName: string;
+    loading: boolean;
+    text?: string;
+    error?: string;
+    controller?: AbortController;
+  } | null>(null);
+
+  const runNpcDialogue = async (targetNpc?: CampaignNpc) => {
+    dialoguePanel?.controller?.abort();
+    const controller = new AbortController();
+    const npc = targetNpc || npcs[0];
+    const npcName = npc?.name || 'Персонаж';
+    setDialoguePanel({ npcName, loading: true, controller });
+    try {
+      const res = await runAiAssist(
+        'npc_dialogue',
+        {
+          name: npcName,
+          description: [npc?.role, npc?.appearance, npc?.voiceNotes].filter(Boolean).join('. '),
+          extra: npc?.attitude || 'нейтральное',
+        },
+        { signal: controller.signal }
+      );
+      if (controller.signal.aborted) return;
+      if (res.success && res.text) {
+        setDialoguePanel({ npcName, loading: false, text: res.text });
+      } else {
+        setDialoguePanel({ npcName, loading: false, error: res.error || 'Не удалось сгенерировать реплики' });
+      }
+    } catch (err: any) {
+      if (err?.name === 'AbortError') return;
+      setDialoguePanel({ npcName, loading: false, error: err?.message || 'Ошибка сети' });
+    }
+  };
   const [selectedNpcId, setSelectedNpcId] = useState<string | null>(npcs[0]?.id || null);
   const [isCreatingNpc, setIsCreatingNpc] = useState(false);
   const [isCreatingLink, setIsCreatingLink] = useState(false);
@@ -283,21 +321,45 @@ export const CampaignNpcRelationshipTab: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Быстрый генератор Polza AI для NPC и Связей */}
-      <div className="bg-zinc-900/80 border border-amber-500/30 rounded-2xl p-3 shadow-md space-y-1.5">
-        <div className="flex items-center justify-between text-xs font-bold text-amber-400">
-          <span className="flex items-center gap-1.5">
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>ИИ-Генерация персонажей (NPC) и их социальных связей в Polza AI</span>
-          </span>
-          <span className="text-[10px] text-zinc-400 font-normal">Сгенерирует внешность, характер, тайны, токен и связи в социальном графе</span>
+      {/* Быстрый ИИ-генератор для NPC и Связей */}
+      {isAiEnabled && (
+        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-3 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-amber-400">
+            <span className="flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>ИИ-генерация NPC и реплик</span>
+            </span>
+            {npcs.length > 0 && (
+              <button
+                type="button"
+                onClick={() => void runNpcDialogue(npcs[0])}
+                className="px-2 py-1 rounded-md border border-zinc-700 bg-zinc-950 hover:bg-zinc-800 text-[11px] font-medium text-zinc-200 cursor-pointer"
+              >
+                Реплики NPC
+              </button>
+            )}
+          </div>
+          <PolzaQuickInlineGenerator
+            entityType="npc"
+            placeholder="Промпт для NPC (например: Кенку-плут торгующий секретами, капитан стражи, безумный алхимик)..."
+            buttonLabel="Сгенерировать NPC"
+          />
+          {dialoguePanel && (
+            <AiAssistInlinePanel
+              title={`Реплики: ${dialoguePanel.npcName}`}
+              isLoading={dialoguePanel.loading}
+              error={dialoguePanel.error}
+              text={dialoguePanel.text}
+              onRetry={() => void runNpcDialogue(npcs.find((n) => n.name === dialoguePanel.npcName) || npcs[0])}
+              onCancel={() => {
+                dialoguePanel.controller?.abort();
+                setDialoguePanel(null);
+              }}
+              onClose={() => setDialoguePanel(null)}
+            />
+          )}
         </div>
-        <PolzaQuickInlineGenerator
-          entityType="npc"
-          placeholder="Промпт для NPC (например: Кенку-плут торгующий секретами, капитан стражи, безумный алхимик)..."
-          buttonLabel="Сгенерировать NPC & Связи"
-        />
-      </div>
+      )}
 
       {/* 2. Модалка добавления связи (Link) */}
       {isCreatingLink && (

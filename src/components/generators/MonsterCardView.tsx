@@ -181,14 +181,14 @@ ${monster.legendaryActions?.length ? `--- ЛЕГЕНДАРНЫЕ ДЕЙСТВИ�
               (monster as any).avatarUrl = imgUrl;
               (monster as any).tokenImg = imgUrl;
               (monster as any).img = imgUrl;
-              if (onShowToast) onShowToast(`Арт Polza AI применён к ${monster.name}`);
+              if (onShowToast) onShowToast(`Иллюстрация применена к ${monster.name}`);
             }}
             onPlaceOnTable={
               onImportMapItem
                 ? (imgUrl) => {
                     const token = createMonsterTokenItem({ ...monster, avatarUrl: imgUrl } as any);
                     onImportMapItem(token);
-                    if (onShowToast) onShowToast(`Токен ${monster.name} с артом Polza AI добавлен на стол`);
+                    if (onShowToast) onShowToast(`Токен ${monster.name} добавлен на стол`);
                   }
                 : undefined
             }

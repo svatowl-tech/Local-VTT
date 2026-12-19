@@ -588,8 +588,29 @@ class WorldLoreService {
     return deleted;
   }
 
+  public async applyBackupLoreData(
+    incomingItems: WorldLoreItem[],
+    mode: 'merge' | 'replace'
+  ): Promise<void> {
+    await this.init();
+    const safeItems = Array.isArray(incomingItems) ? incomingItems : [];
 
+    if (mode === 'replace') {
+      this.memoryLoreItems.clear();
+      INITIAL_LORE_ITEMS.forEach((item) => this.memoryLoreItems.set(item.id, item));
+      safeItems.forEach((item) => {
+        if (item && item.id) this.memoryLoreItems.set(item.id, item);
+      });
+    } else {
+      safeItems.forEach((item) => {
+        if (item && item.id && !this.memoryLoreItems.has(item.id)) {
+          this.memoryLoreItems.set(item.id, item);
+        }
+      });
+    }
 
+    await this.persist();
+  }
 } 
 
 export const worldLoreService = new WorldLoreService();

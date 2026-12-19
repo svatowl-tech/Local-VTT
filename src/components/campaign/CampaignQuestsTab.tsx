@@ -25,6 +25,8 @@ import { PolzaGenerateButton } from '../polza/PolzaGenerateButton';
 import { PolzaEntityContext } from '../../types/polzaTypes';
 
 import { PolzaQuickInlineGenerator } from '../polza/PolzaQuickInlineGenerator';
+import { useAiConfig, runAiAssist } from '../../services/aiConfigService';
+import { AiAssistInlinePanel } from '../ai/AiAssistInlinePanel';
 
 interface Props {
   quests: CampaignQuest[];
@@ -37,6 +39,40 @@ export const CampaignQuestsTab: React.FC<Props> = ({ quests, onPlaceQuestOnCanva
   const [filterStatus, setFilterStatus] = useState<QuestStatus | 'all'>('active');
   const [expandedQuestId, setExpandedQuestId] = useState<string | null>(quests[0]?.id || null);
   const [isCreating, setIsCreating] = useState<boolean>(false);
+  const { isAiEnabled } = useAiConfig();
+  const [hooksPanel, setHooksPanel] = useState<{
+    loading: boolean;
+    text?: string;
+    error?: string;
+    controller?: AbortController;
+  } | null>(null);
+
+  const runQuestHooks = async () => {
+    hooksPanel?.controller?.abort();
+    const controller = new AbortController();
+    setHooksPanel({ loading: true, controller });
+    try {
+      const existing = quests.slice(0, 5).map((q) => q.title).join('; ');
+      const res = await runAiAssist(
+        'quest_hooks',
+        {
+          name: newTitle || 'Новая сюжетная линия',
+          description: newDesc || '',
+          extra: existing || newLocation || '',
+        },
+        { signal: controller.signal }
+      );
+      if (controller.signal.aborted) return;
+      if (res.success && res.text) {
+        setHooksPanel({ loading: false, text: res.text });
+      } else {
+        setHooksPanel({ loading: false, error: res.error || 'Не удалось получить хуки квестов' });
+      }
+    } catch (err: any) {
+      if (err?.name === 'AbortError') return;
+      setHooksPanel({ loading: false, error: err?.message || 'Ошибка сети' });
+    }
+  };
 
   // Form State
   const [newTitle, setNewTitle] = useState('');
@@ -174,21 +210,49 @@ export const CampaignQuestsTab: React.FC<Props> = ({ quests, onPlaceQuestOnCanva
         </div>
       </div>
 
-      {/* Быстрый генератор Polza AI для Квестов */}
-      <div className="bg-zinc-900/80 border border-amber-500/30 rounded-2xl p-3 shadow-md space-y-1.5">
-        <div className="flex items-center justify-between text-xs font-bold text-amber-400">
-          <span className="flex items-center gap-1.5">
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>ИИ-Генерация квестов и поручений в Polza AI</span>
-          </span>
-          <span className="text-[10px] text-zinc-400 font-normal">Сгенерирует название, цели, награды и NPC-квестодателя</span>
+      {/* Быстрый ИИ-генератор для Квестов */}
+      {isAiEnabled && (
+        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-3 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-amber-400">
+            <span className="flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>ИИ-генерация квестов и зацепок</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => void runQuestHooks()}
+              className="px-2 py-1 rounded-md border border-zinc-700 bg-zinc-950 hover:bg-zinc-800 text-[11px] font-medium text-zinc-200 cursor-pointer"
+            >
+              Хуки квестов
+            </button>
+          </div>
+          <PolzaQuickInlineGenerator
+            entityType="quest"
+            placeholder="Промпт для квеста (например: Поиски похищенной реликвии, расследование культа, заказ на вервольфа)..."
+            buttonLabel="Сгенерировать квест"
+          />
+          {hooksPanel && (
+            <AiAssistInlinePanel
+              title="Идеи и хуки квестов"
+              isLoading={hooksPanel.loading}
+              error={hooksPanel.error}
+              text={hooksPanel.text}
+              onRetry={() => void runQuestHooks()}
+              onCancel={() => {
+                hooksPanel.controller?.abort();
+                setHooksPanel(null);
+              }}
+              onApply={(text) => {
+                setNewDesc(text);
+                setIsCreating(true);
+                setHooksPanel(null);
+              }}
+              applyLabel="Вставить в описание"
+              onClose={() => setHooksPanel(null)}
+            />
+          )}
         </div>
-        <PolzaQuickInlineGenerator
-          entityType="quest"
-          placeholder="Промпт для квеста (например: Поиски похищенной реликвии, расследование культа, заказ на вервольфа)..."
-          buttonLabel="Сгенерировать Квест"
-        />
-      </div>
+      )}
 
       {/* 2. Модалка / Форма создания квеста */}
       {isCreating && (

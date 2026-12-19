@@ -30,8 +30,8 @@ import { CampaignCreationWizardModal } from './campaign/CampaignCreationWizardMo
 import { CampaignAiPromptGeneratorModal } from './campaign/CampaignAiPromptGeneratorModal';
 import { ImportFromLoreOrCompendiumModal } from './campaign/ImportFromLoreOrCompendiumModal';
 import { PolzaJsonModal } from './polza/PolzaJsonModal';
-import { PolzaQuickInlineGenerator } from './polza/PolzaQuickInlineGenerator';
 import { playUniversalSfx } from '../utils/sfxAudio';
+import { useAiConfig } from '../services/aiConfigService';
 
 interface Props {
   onClose?: () => void;
@@ -55,6 +55,7 @@ export const CampaignTrackerPanel: React.FC<Props> = ({
   const [showAiModal, setShowAiModal] = useState<boolean>(false);
   const [showLoreImportModal, setShowLoreImportModal] = useState<boolean>(false);
   const [showPolzaModal, setShowPolzaModal] = useState<boolean>(false);
+  const { isAiEnabled } = useAiConfig();
 
   // Subscribe to reactive service changes
   useEffect(() => {
@@ -143,31 +144,34 @@ export const CampaignTrackerPanel: React.FC<Props> = ({
             <span>Мастер</span>
           </button>
 
-          {/* Генерация в Polza AI */}
-          <button
-            onClick={() => {
-              playUniversalSfx('item_click');
-              setShowPolzaModal(true);
-            }}
-            className="px-2.5 sm:px-3 py-1 sm:py-1.5 bg-gradient-to-r from-amber-500/20 to-orange-500/20 hover:from-amber-500/30 hover:to-orange-500/30 border border-amber-500/50 text-amber-300 rounded-xl text-[11px] sm:text-xs font-bold flex items-center gap-1.5 transition-all shadow-md shadow-amber-500/10 active:scale-95"
-            title="Генерация любого элемента кампании в Polza AI"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-            <span>Генерация в Polza AI</span>
-          </button>
+          {/* Генерация через ИИ (Custom API) */}
+          {isAiEnabled && (
+            <>
+              <button
+                onClick={() => {
+                  playUniversalSfx('item_click');
+                  setShowPolzaModal(true);
+                }}
+                className="px-2.5 sm:px-3 py-1 sm:py-1.5 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 rounded-lg text-[11px] sm:text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+                title="Генерация элемента кампании через ИИ (Custom API)"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                <span>ИИ-генератор</span>
+              </button>
 
-          {/* ИИ Генератор Промпта & JSON */}
-          <button
-            onClick={() => {
-              playUniversalSfx('item_click');
-              setShowAiModal(true);
-            }}
-            className="px-2 sm:px-2.5 py-1 sm:py-1.5 bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-500/40 text-indigo-300 rounded-xl text-[11px] sm:text-xs font-bold flex items-center gap-1.5 transition-all shadow-sm active:scale-95"
-            title="Генератор промптов для ИИ и загрузчик готового JSON"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
-            <span className="hidden md:inline">ИИ Промпт</span>
-          </button>
+              <button
+                onClick={() => {
+                  playUniversalSfx('item_click');
+                  setShowAiModal(true);
+                }}
+                className="px-2 sm:px-2.5 py-1 sm:py-1.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 rounded-lg text-[11px] sm:text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
+                title="Генератор промптов для ИИ и загрузчик готового JSON"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                <span className="hidden md:inline">ИИ Промпт</span>
+              </button>
+            </>
+          )}
 
           {/* Импорт из LoreWiki */}
           <button

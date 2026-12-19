@@ -1,6 +1,5 @@
 import fs from 'fs';
 import path from 'path';
-import { GoogleGenAI } from '@google/genai';
 import {
   PolzaEntityContext,
   PolzaEntityType,
@@ -13,9 +12,8 @@ import {
 import { getDataSubDir } from './dataDirConfig';
 import {
   buildAuthHeaders,
-  isLikelyLocalEndpoint,
-  resolveApiKey,
-  resolveBaseUrl,
+  isValidHttpUrl,
+  resolveImageEndpoint,
 } from './openAiEndpointConfig';
 
 export const POLZA_AVAILABLE_MODELS: PolzaModelInfo[] = [
@@ -50,10 +48,10 @@ export class PolzaEngine {
   }
 
   /**
-   * Resolve active API Key: from request body > stored config > env
+   * Resolve active API Key for image generation: request body > stored image/text config > env
    */
   public getApiKey(customKey?: string): string {
-    return resolveApiKey(customKey);
+    return resolveImageEndpoint({ apiKey: customKey }).apiKey;
   }
 
   /**
@@ -207,18 +205,28 @@ export class PolzaEngine {
    * Execute universal OpenAI-compatible image generation API request (/v1/images/generations)
    */
   public async generateImage(req: PolzaGenerateRequest): Promise<PolzaGenerateResponse> {
-    const baseUrl = resolveBaseUrl(req.baseUrl);
-    const apiKey = resolveApiKey(req.customApiKey);
-    const isLocal = isLikelyLocalEndpoint(baseUrl);
+    const endpoint = resolveImageEndpoint({
+      baseUrl: req.baseUrl,
+      apiKey: req.customApiKey,
+      model: req.model,
+    });
+    const { baseUrl, apiKey, isLocal } = endpoint;
+
+    if (!isValidHttpUrl(baseUrl)) {
+      return {
+        success: false,
+        error: 'Укажите корректный HTTP/HTTPS адрес сервера изображений в настройках ИИ-провайдера.',
+      };
+    }
 
     if (!apiKey && !isLocal && baseUrl.includes('api.openai.com')) {
       return {
         success: false,
-        error: 'Укажите API ключ для выбранного облачного провайдера или выберите локальный URL (например, LocalAI / Ollama / llama.cpp).',
+        error: 'Укажите API ключ для выбранного облачного провайдера или задайте локальный URL.',
       };
     }
 
-    const model = (req.model || 'gpt-image-1').trim();
+    const model = (req.model || endpoint.model || 'gpt-image-1').trim();
     const prompt = req.prompt.trim();
     if (!prompt) {
       return {
@@ -252,6 +260,8 @@ export class PolzaEngine {
       return payload;
     };
 
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 90000);
     try {
       const endpointUrl = `${baseUrl}/images/generations`;
       const headers = buildAuthHeaders(apiKey);
@@ -260,6 +270,7 @@ export class PolzaEngine {
         method: 'POST',
         headers,
         body: JSON.stringify(buildImagePayload(false)),
+        signal: controller.signal,
       });
 
       // Some OpenAI-compatible local bridges reject quality/response_format params — retry with minimal OpenAI payload
@@ -268,9 +279,11 @@ export class PolzaEngine {
           method: 'POST',
           headers,
           body: JSON.stringify(buildImagePayload(true)),
+          signal: controller.signal,
         });
       }
 
+      clearTimeout(timeoutId);
       const responseText = await response.text();
       let data: any;
       try {
@@ -342,57 +355,15 @@ export class PolzaEngine {
         raw: data,
       };
     } catch (err: any) {
-      console.error('[OpenAiImageEngine] Network or execution error:', err);
-      const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
-      if (geminiKey && !req.baseUrl) {
-        return await this.generateWithGeminiImagenFallback(req, geminiKey);
-      }
+      clearTimeout(timeoutId);
+      console.error('[CustomAiImageEngine] Network or execution error:', err);
+      const message =
+        err?.name === 'AbortError'
+          ? 'Превышено время ожидания ответа от сервера изображений (90 сек).'
+          : err?.message || `Ошибка сети при обращении к ${baseUrl}`;
       return {
         success: false,
-        error: err?.message || `Ошибка сети при обращении к ${baseUrl}`,
-      };
-    }
-  }
-
-  /**
-   * Optional legacy fallback when GEMINI_API_KEY is configured and no custom endpoint was specified
-   */
-  private async generateWithGeminiImagenFallback(req: PolzaGenerateRequest, geminiKey: string): Promise<PolzaGenerateResponse> {
-    try {
-      const ai = new GoogleGenAI({ apiKey: geminiKey });
-      const imageResult = await ai.models.generateImages({
-        model: 'imagen-3.0-generate-002',
-        prompt: req.prompt,
-        config: {
-          numberOfImages: 1,
-          outputMimeType: 'image/jpeg',
-          aspectRatio: req.size?.includes('1536') || req.size?.includes('1280') ? '3:4' : '1:1',
-        },
-      });
-
-      const base64Bytes = imageResult.generatedImages?.[0]?.image?.imageBytes;
-      if (base64Bytes) {
-        const buffer = Buffer.from(base64Bytes, 'base64');
-        const fileName = `ai_${Date.now()}_${Math.random().toString(36).substring(2, 7)}.jpg`;
-        const localPath = path.join(this.getStorageDir(), fileName);
-        fs.writeFileSync(localPath, buffer);
-        const relativeUrl = `/api/assets/file/data/ai-generated/${fileName}`;
-
-        return {
-          success: true,
-          data: [{
-            url: relativeUrl,
-            b64_json: `data:image/jpeg;base64,${base64Bytes}`,
-            localAssetUrl: relativeUrl,
-            localFilePath: localPath,
-          }],
-        };
-      }
-      throw new Error('No image bytes returned');
-    } catch (err: any) {
-      return {
-        success: false,
-        error: `Ошибка генерации изображения: ${err.message || String(err)}`,
+        error: message,
       };
     }
   }
@@ -405,21 +376,25 @@ export class PolzaEngine {
   }
 
   /**
-   * Save remote image from Polza CDN to local disk storage
+   * Save remote image from Custom AI endpoint to local disk storage
    */
   public async saveRemoteImageToDisk(
     imageUrl: string,
     prefixName: string = 'art'
   ): Promise<{ filePath: string; localAssetUrl: string } | null> {
     try {
-      const res = await fetch(imageUrl);
+      if (!isValidHttpUrl(imageUrl)) return null;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 30000);
+      const res = await fetch(imageUrl, { signal: controller.signal });
+      clearTimeout(timer);
       if (!res.ok) return null;
 
       const buffer = Buffer.from(await res.arrayBuffer());
       const safePrefix = prefixName
         .toLowerCase()
         .replace(/[^a-z0-9а-яё\-]/gi, '_')
-        .slice(0, 30) || 'polza';
+        .slice(0, 30) || 'ai';
 
       const fileName = `${Date.now()}_${safePrefix}_${Math.random().toString(36).slice(2, 7)}.png`;
       const dir = this.getStorageDir();
@@ -427,11 +402,10 @@ export class PolzaEngine {
 
       fs.writeFileSync(filePath, buffer);
 
-      // Return local streaming route URL
       const localAssetUrl = `/api/assets/file/data/ai-generated/${fileName}`;
       return { filePath, localAssetUrl };
     } catch (err) {
-      console.warn('[PolzaEngine] Failed to cache remote image locally:', err);
+      console.warn('[CustomAiImageEngine] Failed to cache remote image locally:', err);
       return null;
     }
   }
@@ -448,7 +422,7 @@ export class PolzaEngine {
       const safePrefix = prefixName
         .toLowerCase()
         .replace(/[^a-z0-9а-яё\-]/gi, '_')
-        .slice(0, 30) || 'polza';
+        .slice(0, 30) || 'ai';
 
       const fileName = `${Date.now()}_${safePrefix}_${Math.random().toString(36).slice(2, 7)}.png`;
       const dir = this.getStorageDir();
@@ -458,7 +432,7 @@ export class PolzaEngine {
       const localAssetUrl = `/api/assets/file/data/ai-generated/${fileName}`;
       return { filePath, localAssetUrl };
     } catch (err) {
-      console.warn('[PolzaEngine] Failed to save base64 image locally:', err);
+      console.warn('[CustomAiImageEngine] Failed to save base64 image locally:', err);
       return null;
     }
   }

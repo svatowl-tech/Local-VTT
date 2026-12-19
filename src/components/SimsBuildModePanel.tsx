@@ -175,7 +175,7 @@ export const SimsBuildModePanel: React.FC<Props> = ({
 
         {/* Placed Toast Notification */}
         {placedFeedback && (
-          <div className="flex items-center space-x-1.5 px-3 py-1 bg-emerald-500/20 border border-emerald-500/40 rounded-full text-emerald-300 text-xs font-semibold animate-in fade-in slide-in-from-bottom duration-200">
+          <div className="flex items-center space-x-1.5 px-3 py-1 bg-emerald-500/20 border border-emerald-500/40 rounded-md text-emerald-300 text-xs font-semibold animate-in fade-in slide-in-from-bottom duration-200">
             <Check className="w-3.5 h-3.5 text-emerald-400" />
             <span>«{placedFeedback}» размещён!</span>
           </div>

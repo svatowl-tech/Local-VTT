@@ -59,7 +59,7 @@ export const EquipmentCardView: React.FC<EquipmentCardViewProps> = ({ equipment,
             }}
             onApplyImage={(imgUrl) => {
               setCustomAvatarUrl(imgUrl);
-              if (onShowToast) onShowToast(`Арт Polza AI применён к ${item.name}`);
+              if (onShowToast) onShowToast(`Иллюстрация применена к ${item.name}`);
             }}
           />
 

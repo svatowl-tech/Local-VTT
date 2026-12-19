@@ -70,6 +70,7 @@ interface Props {
   onOpenUploadModal?: () => void;
   onOpenSubmapTab?: (portalItem: MapItem) => void;
   onOpenInitiative?: () => void;
+  onExternalFilesDrop?: (files: File[]) => void;
   fogBrushRadius: number;
 }
 
@@ -105,9 +106,12 @@ export const MiroCanvas: React.FC<Props> = memo(({
   onOpenUploadModal,
   onOpenSubmapTab,
   onOpenInitiative,
+  onExternalFilesDrop,
   fogBrushRadius,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
+  const externalDragCounterRef = useRef<number>(0);
+  const [isExternalFileDragOver, setIsExternalFileDragOver] = useState<boolean>(false);
 
   // Object Context Menu State
   const [contextMenu, setContextMenu] = useState<{
@@ -794,15 +798,40 @@ export const MiroCanvas: React.FC<Props> = memo(({
     return 'cursor-default';
   };
 
+  const handleDragEnter = (e: React.DragEvent) => {
+    if (e.dataTransfer.types.includes('Files') && onExternalFilesDrop) {
+      e.preventDefault();
+      externalDragCounterRef.current += 1;
+      setIsExternalFileDragOver(true);
+    }
+  };
+
   const handleDragOver = (e: React.DragEvent) => {
-    if (e.dataTransfer.types.includes('application/json')) {
+    const isOsFiles = e.dataTransfer.types.includes('Files') && Boolean(onExternalFilesDrop);
+    if (isOsFiles || e.dataTransfer.types.includes('application/json')) {
       e.preventDefault();
       e.dataTransfer.dropEffect = 'copy';
     }
   };
 
+  const handleDragLeave = (e: React.DragEvent) => {
+    if (!e.dataTransfer.types.includes('Files')) return;
+    externalDragCounterRef.current = Math.max(0, externalDragCounterRef.current - 1);
+    if (externalDragCounterRef.current === 0) {
+      setIsExternalFileDragOver(false);
+    }
+  };
+
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
+    externalDragCounterRef.current = 0;
+    setIsExternalFileDragOver(false);
+
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0 && onExternalFilesDrop) {
+      onExternalFilesDrop(Array.from(e.dataTransfer.files));
+      return;
+    }
+
     const rawData = e.dataTransfer.getData('application/json');
     if (!rawData) return;
     try {
@@ -887,10 +916,28 @@ export const MiroCanvas: React.FC<Props> = memo(({
           hasRightClickDraggedRef.current = false;
         }
       }}
+      onDragEnter={handleDragEnter}
       onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
       onDrop={handleDrop}
       className={`w-full h-full relative overflow-hidden bg-zinc-950 select-none ${getCursorClass()}`}
     >
+      {/* OS External File Drop Overlay */}
+      {isExternalFileDragOver && (
+        <div className="absolute inset-4 z-[90] border-2 border-dashed border-amber-400 bg-zinc-950/85 rounded-2xl pointer-events-none flex flex-col items-center justify-center text-center gap-3 p-8">
+          <div className="p-4 rounded-2xl bg-amber-500/15 border border-amber-500/40 text-amber-400">
+            <Upload className="w-9 h-9" />
+          </div>
+          <div className="space-y-1">
+            <div className="text-base font-bold text-zinc-100">
+              Отпустите файлы для мгновенного добавления
+            </div>
+            <div className="text-xs text-zinc-300 max-w-md">
+              Карты и видео откроются в новой сцене и сохранятся в библиотеке · Аудио добавится в музыку · Архив .zip откроет импорт
+            </div>
+          </div>
+        </div>
+      )}
       {/* Infinite Miro Tabletop Workspace Layer */}
       <div
         className="absolute top-0 left-0 w-full h-full origin-top-left pointer-events-none transform-gpu"

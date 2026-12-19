@@ -138,6 +138,21 @@ class MapLibraryCatalogService {
     this.notify();
   }
 
+  public updateMapMetadata(mapId: string, updates: Partial<MapItem>): void {
+    this.libraryMaps = this.libraryMaps.map((m) =>
+      m.id === mapId
+        ? {
+            ...m,
+            ...updates,
+          }
+        : m
+    );
+    if (updates.category && !this.categories.includes(updates.category)) {
+      this.categories = [...this.categories, updates.category];
+    }
+    this.notify();
+  }
+
   public removeMap(mapId: string): void {
     this.libraryMaps = this.libraryMaps.filter((m) => m.id !== mapId);
     this.fileHandleMap.delete(mapId);
@@ -158,6 +173,16 @@ class MapLibraryCatalogService {
       }
     }
     return null;
+  }
+
+  public applyBackupCategories(categories: string[], mode: 'merge' | 'replace'): void {
+    const defaults = ['Подземелья', 'Города', 'Природа', 'Боссы', 'Здания', 'Общее'];
+    const safeCats = Array.isArray(categories) ? categories : [];
+    if (mode === 'replace') {
+      this.setCategories(Array.from(new Set([...defaults, ...safeCats])));
+    } else {
+      this.setCategories(Array.from(new Set([...this.categories, ...safeCats])));
+    }
   }
 }
 

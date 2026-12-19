@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { Sparkles, Wand2, Palette } from 'lucide-react';
+import { Sparkles, Wand2 } from 'lucide-react';
 import { PolzaEntityContext } from '../../types/polzaTypes';
 import { PolzaImageModal } from './PolzaImageModal';
+import { useAiConfig } from '../../services/aiConfigService';
 
 interface PolzaGenerateButtonProps {
   entity: PolzaEntityContext;
@@ -21,6 +22,9 @@ export const PolzaGenerateButton: React.FC<PolzaGenerateButtonProps> = ({
   label,
 }) => {
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const { isAiEnabled } = useAiConfig();
+
+  if (!isAiEnabled) return null;
 
   const defaultLabel = label || 'AI Арт';
 
@@ -34,7 +38,7 @@ export const PolzaGenerateButton: React.FC<PolzaGenerateButtonProps> = ({
             setIsModalOpen(true);
           }}
           className={`p-1.5 rounded-lg bg-zinc-900/80 hover:bg-amber-500/20 border border-zinc-800 hover:border-amber-500/40 text-amber-400 hover:text-amber-300 transition-colors shadow-xs ${className}`}
-          title="Сгенерировать иллюстрацию через AI (OpenAI API)"
+          title="Сгенерировать иллюстрацию (Custom API)"
         >
           <Sparkles className="w-3.5 h-3.5" />
         </button>
@@ -47,8 +51,8 @@ export const PolzaGenerateButton: React.FC<PolzaGenerateButtonProps> = ({
             e.stopPropagation();
             setIsModalOpen(true);
           }}
-          className={`px-2 py-0.5 rounded-full text-[10px] font-medium bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 hover:border-amber-500/50 text-amber-400 flex items-center space-x-1 transition-all ${className}`}
-          title="Сгенерировать иллюстрацию через AI (OpenAI API)"
+          className={`px-2 py-0.5 rounded-md text-[10px] font-medium bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 hover:border-amber-500/50 text-amber-400 flex items-center space-x-1 transition-all ${className}`}
+          title="Сгенерировать иллюстрацию (Custom API)"
         >
           <Sparkles className="w-2.5 h-2.5" />
           <span>{defaultLabel}</span>

@@ -62,10 +62,13 @@ import { polzaEngine, POLZA_AVAILABLE_MODELS } from './server/polzaEngine';
 import { polzaJsonEngine, POLZA_TEXT_MODELS } from './server/polzaJsonEngine';
 import {
   fetchOpenAiModels,
+  getPublicAiConfig,
   readStoredAiConfig,
   resolveBaseUrl,
+  testAiEndpointConnection,
   writeStoredAiConfig,
 } from './server/openAiEndpointConfig';
+import { runAiAssist } from './server/aiAssistEngine';
 import {
   getDataRootDir,
   resolveInsideDir,
@@ -83,6 +86,17 @@ import {
   startUpdaterBackgroundMonitor,
   stopUpdaterBackgroundMonitor,
 } from './server/updaterEngine';
+import {
+  getYouTubeDownloadJob,
+  inspectYouTubeAudioUrl,
+  listYouTubeDownloadJobs,
+  startYouTubeDownloadJob,
+} from './server/youtubeAudioEngine';
+import {
+  buildFullBackupZipBuffer,
+  importBackupZipBuffer,
+  inspectBackupZipBuffer,
+} from './server/backupArchiveEngine';
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -1265,6 +1279,111 @@ async function startServer() {
     res.json({ success: true, sessions: scan.savedSessions });
   });
 
+  // --- YOUTUBE & YOUTUBE MUSIC LOCAL SERVER AUDIO DOWNLOADER ---
+  app.post('/api/audio/youtube/inspect', async (req, res) => {
+    try {
+      const url = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
+      if (!url) {
+        res.status(400).json({ success: false, error: 'Укажите ссылку на YouTube или YouTube Music' });
+        return;
+      }
+      const info = await inspectYouTubeAudioUrl(url);
+      res.json({ success: true, ...info });
+    } catch (err: any) {
+      res.status(400).json({
+        success: false,
+        error: err?.message || 'Не удалось прочитать плейлист или трек с YouTube',
+      });
+    }
+  });
+
+  app.post('/api/audio/youtube/download', (req, res) => {
+    try {
+      const { playlistTitle, folderName, tracks } = req.body || {};
+      const job = startYouTubeDownloadJob({
+        playlistTitle: typeof playlistTitle === 'string' ? playlistTitle : 'YouTube Playlist',
+        folderName: typeof folderName === 'string' ? folderName : undefined,
+        tracks: Array.isArray(tracks) ? tracks : [],
+      });
+      res.json({ success: true, job });
+    } catch (err: any) {
+      res.status(400).json({
+        success: false,
+        error: err?.message || 'Не удалось запустить загрузку треков с YouTube',
+      });
+    }
+  });
+
+  app.get('/api/audio/youtube/jobs', (_req, res) => {
+    res.json({ success: true, jobs: listYouTubeDownloadJobs() });
+  });
+
+  app.get('/api/audio/youtube/jobs/:jobId', (req, res) => {
+    const job = getYouTubeDownloadJob(req.params.jobId);
+    if (!job) {
+      res.status(404).json({ success: false, error: 'Задача загрузки не найдена' });
+      return;
+    }
+    res.json({ success: true, job });
+  });
+
+  // --- FULL PORTABLE BACKUP EXPORT / INSPECT / IMPORT (.ZIP) ---
+  app.post('/api/backup/export', async (req, res) => {
+    try {
+      const clientSnapshot = req.body && typeof req.body === 'object' ? req.body : {};
+      const { buffer, filename } = await buildFullBackupZipBuffer(clientSnapshot);
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.setHeader('Content-Length', String(buffer.length));
+      res.send(buffer);
+    } catch (err: any) {
+      res.status(500).json({
+        success: false,
+        error: err?.message || 'Не удалось сформировать резервный архив',
+      });
+    }
+  });
+
+  app.post('/api/backup/inspect', zipUpload.single('archive'), async (req, res) => {
+    try {
+      if (!req.file || !req.file.buffer) {
+        res.status(400).json({ success: false, error: 'Файл архива (.zip) не передан' });
+        return;
+      }
+      const inspection = await inspectBackupZipBuffer(req.file.buffer);
+      res.json({ success: true, ...inspection });
+    } catch (err: any) {
+      res.status(400).json({
+        success: false,
+        error: err?.message || 'Некорректный или повреждённый ZIP-архив',
+      });
+    }
+  });
+
+  app.post('/api/backup/import', zipUpload.single('archive'), async (req, res) => {
+    try {
+      if (!req.file || !req.file.buffer) {
+        res.status(400).json({ success: false, error: 'Файл архива (.zip) не передан' });
+        return;
+      }
+      const rawMode = typeof req.body?.mode === 'string' ? req.body.mode : '';
+      if (rawMode !== 'merge' && rawMode !== 'replace') {
+        res.status(400).json({
+          success: false,
+          error: 'Необходимо явно указать режим импорта: merge или replace',
+        });
+        return;
+      }
+      const result = await importBackupZipBuffer(req.file.buffer, rawMode);
+      res.json(result);
+    } catch (err: any) {
+      res.status(400).json({
+        success: false,
+        error: err?.message || 'Не удалось импортировать резервный архив',
+      });
+    }
+  });
+
   // --- ASSET TAGGING & INVERTED INDEX FAST SEARCH ROUTES ---
 
   // Get full tag dictionary metadata and regular expression rules
@@ -1538,24 +1657,12 @@ async function startServer() {
     }
   });
 
-  // --- UNIVERSAL OPENAI-COMPATIBLE AI ENDPOINT ROUTES ---
+  // --- CUSTOM API AI ENDPOINT ROUTES ---
   app.get('/api/ai/config', (_req, res) => {
     try {
-      const stored = readStoredAiConfig();
-      const baseUrl = resolveBaseUrl();
-      const hasEnvKey = Boolean(
-        (process.env.OPENAI_API_KEY && process.env.OPENAI_API_KEY.trim()) ||
-          (process.env.AI_API_KEY && process.env.AI_API_KEY.trim()) ||
-          (process.env.POLZA_AI_API_KEY && process.env.POLZA_AI_API_KEY.trim())
-      );
-      const hasSavedKey = Boolean(stored.apiKey && stored.apiKey.trim());
       res.json({
         success: true,
-        baseUrl,
-        textModel: stored.textModel || 'gpt-4o-mini',
-        imageModel: stored.imageModel || 'gpt-image-1',
-        hasEnvKey,
-        hasSavedKey,
+        ...getPublicAiConfig(),
       });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err.message || 'Failed to read AI config' });
@@ -1564,29 +1671,88 @@ async function startServer() {
 
   app.post('/api/ai/config', (req, res) => {
     try {
-      const { baseUrl, apiKey, textModel, imageModel } = req.body || {};
+      const body = req.body || {};
       const updated = writeStoredAiConfig({
-        baseUrl: typeof baseUrl === 'string' ? baseUrl : undefined,
-        apiKey: typeof apiKey === 'string' ? apiKey : undefined,
-        textModel: typeof textModel === 'string' ? textModel : undefined,
-        imageModel: typeof imageModel === 'string' ? imageModel : undefined,
+        enabled: typeof body.enabled === 'boolean' ? body.enabled : undefined,
+        textBaseUrl: typeof body.textBaseUrl === 'string' ? body.textBaseUrl : undefined,
+        textApiKey: typeof body.textApiKey === 'string' ? body.textApiKey : undefined,
+        clearTextApiKey: Boolean(body.clearTextApiKey),
+        textModel: typeof body.textModel === 'string' ? body.textModel : undefined,
+        separateImageEndpoint:
+          typeof body.separateImageEndpoint === 'boolean' ? body.separateImageEndpoint : undefined,
+        imageBaseUrl: typeof body.imageBaseUrl === 'string' ? body.imageBaseUrl : undefined,
+        imageApiKey: typeof body.imageApiKey === 'string' ? body.imageApiKey : undefined,
+        clearImageApiKey: Boolean(body.clearImageApiKey),
+        imageModel: typeof body.imageModel === 'string' ? body.imageModel : undefined,
+        baseUrl: typeof body.baseUrl === 'string' ? body.baseUrl : undefined,
+        apiKey: typeof body.apiKey === 'string' ? body.apiKey : undefined,
       });
       res.json({
         success: true,
-        baseUrl: resolveBaseUrl(updated.baseUrl),
-        textModel: updated.textModel || 'gpt-4o-mini',
-        imageModel: updated.imageModel || 'gpt-image-1',
-        hasSavedKey: Boolean(updated.apiKey && updated.apiKey.trim()),
+        ...getPublicAiConfig(updated),
       });
     } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message || 'Failed to save AI config' });
+      res.status(400).json({ success: false, error: err.message || 'Failed to save AI config' });
+    }
+  });
+
+  app.post('/api/ai/test', async (req, res) => {
+    try {
+      const { target, baseUrl, apiKey, model } = req.body || {};
+      const safeTarget: 'text' | 'image' = target === 'image' ? 'image' : 'text';
+      const result = await testAiEndpointConnection(safeTarget, {
+        baseUrl: typeof baseUrl === 'string' && baseUrl.trim() ? baseUrl.trim() : undefined,
+        apiKey: typeof apiKey === 'string' && apiKey.trim() ? apiKey.trim() : undefined,
+        model: typeof model === 'string' && model.trim() ? model.trim() : undefined,
+      });
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || 'Connection test failed' });
+    }
+  });
+
+  app.post('/api/ai/assist', async (req, res) => {
+    try {
+      const { task, context, targetLanguage, override } = req.body || {};
+      if (!task || typeof task !== 'string') {
+        res.status(400).json({ success: false, error: 'Не указана задача ИИ-помощника' });
+        return;
+      }
+      const allowedTasks = new Set([
+        'scene_title',
+        'scene_description',
+        'map_metadata',
+        'session_summary',
+        'master_notes',
+        'quest_hooks',
+        'npc_dialogue',
+        'combat_description',
+        'atmosphere',
+        'lore_translate',
+        'lore_summarize',
+        'art_prompt',
+      ]);
+      if (!allowedTasks.has(task)) {
+        res.status(400).json({ success: false, error: 'Неизвестная задача ИИ-помощника' });
+        return;
+      }
+      const result = await runAiAssist({
+        task: task as any,
+        context: context && typeof context === 'object' ? context : {},
+        targetLanguage: typeof targetLanguage === 'string' ? targetLanguage : undefined,
+        override: override && typeof override === 'object' ? override : undefined,
+      });
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || 'AI assist request failed' });
     }
   });
 
   app.post('/api/ai/models', async (req, res) => {
     try {
-      const { baseUrl, apiKey } = req.body || {};
-      const result = await fetchOpenAiModels(baseUrl, apiKey);
+      const { baseUrl, apiKey, target } = req.body || {};
+      const safeTarget: 'text' | 'image' = target === 'image' ? 'image' : 'text';
+      const result = await fetchOpenAiModels(baseUrl, apiKey, safeTarget);
       res.json({
         ...result,
         fallbackTextModels: POLZA_TEXT_MODELS,
@@ -1692,24 +1858,17 @@ async function startServer() {
     }
   });
 
-  // Backwards-compatible aliases routed to universal OpenAI-compatible engine
+  // Backwards-compatible aliases routed to Custom API engine
   app.get('/api/polza/text-models', async (_req, res) => {
     try {
-      const stored = readStoredAiConfig();
-      const baseUrl = resolveBaseUrl();
-      const hasEnvKey = Boolean(
-        (process.env.OPENAI_API_KEY && process.env.OPENAI_API_KEY.trim()) ||
-          (process.env.AI_API_KEY && process.env.AI_API_KEY.trim()) ||
-          (process.env.POLZA_AI_API_KEY && process.env.POLZA_AI_API_KEY.trim()) ||
-          (stored.apiKey && stored.apiKey.trim())
-      );
-      const discovered = await fetchOpenAiModels();
+      const publicCfg = getPublicAiConfig();
+      const discovered = await fetchOpenAiModels(undefined, undefined, 'text');
       res.json({
         success: true,
-        baseUrl,
+        baseUrl: publicCfg.textBaseUrl,
         models: discovered.models.length > 0 ? discovered.models : POLZA_TEXT_MODELS,
-        defaultModel: stored.textModel || (discovered.models[0]?.id || 'gpt-4o-mini'),
-        hasEnvKey,
+        defaultModel: publicCfg.textModel || (discovered.models[0]?.id || 'gpt-4o-mini'),
+        hasEnvKey: publicCfg.hasTextEnvKey || publicCfg.hasTextSavedKey,
       });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err.message || 'Failed to fetch text models' });
@@ -1727,21 +1886,14 @@ async function startServer() {
 
   app.get('/api/polza/models', async (_req, res) => {
     try {
-      const stored = readStoredAiConfig();
-      const baseUrl = resolveBaseUrl();
-      const hasEnvKey = Boolean(
-        (process.env.OPENAI_API_KEY && process.env.OPENAI_API_KEY.trim()) ||
-          (process.env.AI_API_KEY && process.env.AI_API_KEY.trim()) ||
-          (process.env.POLZA_AI_API_KEY && process.env.POLZA_AI_API_KEY.trim()) ||
-          (stored.apiKey && stored.apiKey.trim())
-      );
-      const discovered = await fetchOpenAiModels();
+      const publicCfg = getPublicAiConfig();
+      const discovered = await fetchOpenAiModels(undefined, undefined, 'image');
       res.json({
         success: true,
-        baseUrl,
+        baseUrl: publicCfg.imageBaseUrl,
         models: discovered.models.length > 0 ? discovered.models : POLZA_AVAILABLE_MODELS,
-        defaultModel: stored.imageModel || (discovered.models[0]?.id || 'gpt-image-1'),
-        hasEnvKey,
+        defaultModel: publicCfg.imageModel || (discovered.models[0]?.id || 'gpt-image-1'),
+        hasEnvKey: publicCfg.hasImageEnvKey || publicCfg.hasImageSavedKey,
       });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err.message || 'Failed to fetch models' });

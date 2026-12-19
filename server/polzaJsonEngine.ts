@@ -1,6 +1,5 @@
 import fs from 'fs';
 import path from 'path';
-import { GoogleGenAI } from '@google/genai';
 import {
   PolzaDataGenOptions,
   PolzaDataGenRequest,
@@ -14,9 +13,8 @@ import { loreDirectoryEngine } from './loreDirectoryEngine';
 import { campaignDirectoryEngine } from './campaignDirectoryEngine';
 import {
   buildAuthHeaders,
-  isLikelyLocalEndpoint,
-  resolveApiKey,
-  resolveBaseUrl,
+  isValidHttpUrl,
+  resolveTextEndpoint,
 } from './openAiEndpointConfig';
 
 export const POLZA_TEXT_MODELS: PolzaTextModelInfo[] = [
@@ -61,7 +59,7 @@ export const POLZA_TEXT_MODELS: PolzaTextModelInfo[] = [
 
 export class PolzaJsonEngine {
   public getApiKey(customKey?: string): string {
-    return resolveApiKey(customKey);
+    return resolveTextEndpoint({ apiKey: customKey }).apiKey;
   }
 
   /**
@@ -69,21 +67,33 @@ export class PolzaJsonEngine {
    * Supports OpenAI, OpenRouter, Groq, Ollama, llama.cpp, LM Studio, etc.
    */
   public async generateStructuredEntity(req: PolzaDataGenRequest): Promise<PolzaDataGenResponse> {
-    const baseUrl = resolveBaseUrl(req.baseUrl);
-    const apiKey = resolveApiKey(req.customApiKey);
-    const isLocal = isLikelyLocalEndpoint(baseUrl);
+    const endpoint = resolveTextEndpoint({
+      baseUrl: req.baseUrl,
+      apiKey: req.customApiKey,
+      model: req.model,
+    });
+    const { baseUrl, apiKey, isLocal } = endpoint;
     const entityType = req.options.entityType || 'monster';
+
+    if (!isValidHttpUrl(baseUrl)) {
+      return {
+        success: false,
+        entityType,
+        jsonData: null,
+        error: 'Укажите корректный HTTP/HTTPS адрес сервера в настройках «ИИ-провайдер (Custom API)».',
+      };
+    }
 
     if (!apiKey && !isLocal && baseUrl.includes('api.openai.com')) {
       return {
         success: false,
         entityType,
         jsonData: null,
-        error: 'Укажите API ключ для облачного OpenAI-провайдера или задайте локальный URL (например, http://localhost:11434/v1 для Ollama или http://localhost:8080/v1 для llama.cpp).',
+        error: 'Укажите API ключ для облачного OpenAI-провайдера или задайте локальный URL.',
       };
     }
 
-    const model: PolzaTextModelId = (req.model || 'gpt-4o-mini').trim();
+    const model: PolzaTextModelId = (req.model || endpoint.model || 'gpt-4o-mini').trim();
     const { systemPrompt, userMessage, schemaHint } = this.buildPromptForEntity(req.options);
 
     const buildPayload = (includeResponseFormat: boolean): Record<string, any> => {
@@ -102,6 +112,8 @@ export class PolzaJsonEngine {
       return p;
     };
 
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 90000);
     try {
       const endpointUrl = `${baseUrl}/chat/completions`;
       const headers = buildAuthHeaders(apiKey);
@@ -110,6 +122,7 @@ export class PolzaJsonEngine {
         method: 'POST',
         headers,
         body: JSON.stringify(buildPayload(true)),
+        signal: controller.signal,
       });
 
       let responseText = await response.text();
@@ -126,10 +139,12 @@ export class PolzaJsonEngine {
             method: 'POST',
             headers,
             body: JSON.stringify(buildPayload(false)),
+            signal: controller.signal,
           });
           responseText = await response.text();
         }
       }
+      clearTimeout(timer);
 
       let resJson: any;
       try {
@@ -208,12 +223,16 @@ export class PolzaJsonEngine {
         savedFilePath,
       };
     } catch (err: any) {
-      console.error('[OpenAiJsonEngine] Network or processing error:', err);
+      clearTimeout(timer);
+      console.error('[CustomAiJsonEngine] Network or processing error:', err);
       return {
         success: false,
         entityType,
         jsonData: null,
-        error: err?.message || `Ошибка подключения к ${baseUrl}`,
+        error:
+          err?.name === 'AbortError'
+            ? 'Превышено время ожидания ответа от ИИ-сервера (90 сек).'
+            : err?.message || `Ошибка подключения к ${baseUrl}`,
       };
     }
   }

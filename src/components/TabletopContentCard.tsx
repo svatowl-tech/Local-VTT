@@ -362,7 +362,7 @@ export const TabletopContentCard: React.FC<Props> = memo(({
         {/* === MONSTER CARD VIEW === */}
         {(category === 'monsters' || category === 'bestiary' || category === 'npcs') && (
           <div className="space-y-2.5">
-            {/* Monster Art Banner (if available from API, Polza, or Foundry) */}
+            {/* Monster Art Banner (if available from API, Custom API, or Foundry) */}
             {(() => {
               const artUrl = item.tokenImg || item.img || data.img || data.image || mapItem.thumbnailUrl;
               if (!artUrl || !artUrl.trim()) return null;

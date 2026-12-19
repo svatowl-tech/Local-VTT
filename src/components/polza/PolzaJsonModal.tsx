@@ -342,13 +342,13 @@ export const PolzaJsonModal: React.FC<PolzaJsonModalProps> = ({
             </div>
             <div>
               <h2 className="text-base font-bold text-zinc-100 flex items-center space-x-2">
-                <span>AI Генератор сущностей (OpenAI API)</span>
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 uppercase font-mono">
+                <span>Генератор сущностей (Custom API)</span>
+                <span className="text-[10px] px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/30 uppercase font-mono">
                   JSON
                 </span>
               </h2>
               <p className="text-xs text-zinc-400">
-                Облачные (OpenAI, OpenRouter) и локальные модели (Ollama, llama.cpp, LM Studio)
+                Локальные (Ollama, LM Studio) и сетевые модели (OpenAI, OpenRouter)
               </p>
             </div>
           </div>

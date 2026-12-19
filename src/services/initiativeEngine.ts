@@ -794,6 +794,69 @@ class InitiativeEngine {
     };
     this.notify();
   }
+
+  public getSerializableState(): {
+    playerDb: PlayerCharacter[];
+    monsterDb: MonsterTemplate[];
+    encounter: InitiativeEncounterState;
+  } {
+    return {
+      playerDb: this.playerDatabase,
+      monsterDb: this.monsterDatabase,
+      encounter: this.encounter,
+    };
+  }
+
+  public applyBackupState(
+    data: {
+      playerDb?: PlayerCharacter[];
+      playerDatabase?: PlayerCharacter[];
+      monsterDb?: MonsterTemplate[];
+      monsterDatabase?: MonsterTemplate[];
+      encounter?: InitiativeEncounterState;
+    } | null | undefined,
+    mode: 'merge' | 'replace'
+  ): void {
+    if (!data) return;
+    const incomingPlayers = data.playerDb || data.playerDatabase || [];
+    const incomingMonsters = data.monsterDb || data.monsterDatabase || [];
+
+    if (mode === 'replace') {
+      if (Array.isArray(incomingPlayers)) {
+        this.playerDatabase = incomingPlayers;
+      }
+      if (Array.isArray(incomingMonsters)) {
+        this.monsterDatabase = incomingMonsters;
+      }
+      if (data.encounter) {
+        this.encounter = {
+          ...data.encounter,
+          formula: data.encounter.formula || 'd20',
+          sortDirection: data.encounter.sortDirection || 'desc',
+        };
+      }
+    } else {
+      if (Array.isArray(incomingPlayers)) {
+        const existingPIds = new Set(this.playerDatabase.map((p) => p.id));
+        const extraP = incomingPlayers.filter((p) => p && p.id && !existingPIds.has(p.id));
+        this.playerDatabase = [...this.playerDatabase, ...extraP];
+      }
+      if (Array.isArray(incomingMonsters)) {
+        const existingMIds = new Set(this.monsterDatabase.map((m) => m.id));
+        const extraM = incomingMonsters.filter((m) => m && m.id && !existingMIds.has(m.id));
+        this.monsterDatabase = [...this.monsterDatabase, ...extraM];
+      }
+      if (data.encounter && (!this.encounter.combatants || this.encounter.combatants.length === 0)) {
+        this.encounter = {
+          ...data.encounter,
+          formula: data.encounter.formula || 'd20',
+          sortDirection: data.encounter.sortDirection || 'desc',
+        };
+      }
+    }
+
+    this.notify();
+  }
 }
 
 export const initiativeEngine = new InitiativeEngine();

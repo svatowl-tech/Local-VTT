@@ -977,3 +977,243 @@ export async function saveGeneratedMapToDisk(
   return null;
 }
 
+// =========================================================================
+// YOUTUBE & YOUTUBE MUSIC SERVER DOWNLOADER CLIENT
+// =========================================================================
+
+export interface YouTubeInspectedTrack {
+  videoId: string;
+  title: string;
+  artist: string;
+  durationSec: number;
+  durationText: string;
+  thumbnailUrl?: string;
+}
+
+export interface YouTubeInspectResult {
+  kind: 'playlist' | 'track';
+  sourceUrl: string;
+  isMusic: boolean;
+  playlistId?: string;
+  playlistTitle: string;
+  suggestedFolderName: string;
+  tracks: YouTubeInspectedTrack[];
+}
+
+export interface YouTubeJobTrackStatus {
+  videoId: string;
+  title: string;
+  artist: string;
+  status: 'queued' | 'downloading' | 'completed' | 'skipped' | 'failed';
+  url?: string;
+  filename?: string;
+  error?: string;
+}
+
+export interface YouTubeDownloadJob {
+  jobId: string;
+  status: 'queued' | 'running' | 'completed' | 'failed';
+  playlistTitle: string;
+  targetFolder: string;
+  total: number;
+  completedCount: number;
+  skippedCount: number;
+  failedCount: number;
+  tracks: YouTubeJobTrackStatus[];
+  createdAt: number;
+  updatedAt: number;
+  error?: string;
+}
+
+export async function inspectYouTubeAudioServer(url: string): Promise<YouTubeInspectResult> {
+  const res = await fetchWithTimeout('/api/audio/youtube/inspect', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url }),
+  }, 45000);
+  const data = await res.json();
+  if (!res.ok || !data?.success) {
+    throw new Error(data?.error || `Не удалось проанализировать ссылку (${res.status})`);
+  }
+  return {
+    kind: data.kind,
+    sourceUrl: data.sourceUrl,
+    isMusic: Boolean(data.isMusic),
+    playlistId: data.playlistId,
+    playlistTitle: data.playlistTitle || 'YouTube Playlist',
+    suggestedFolderName: data.suggestedFolderName || 'YouTube',
+    tracks: Array.isArray(data.tracks) ? data.tracks : [],
+  };
+}
+
+export async function startYouTubeDownloadServer(payload: {
+  playlistTitle: string;
+  folderName?: string;
+  tracks: YouTubeInspectedTrack[];
+}): Promise<YouTubeDownloadJob> {
+  const res = await fetchWithTimeout('/api/audio/youtube/download', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  }, 20000);
+  const data = await res.json();
+  if (!res.ok || !data?.success || !data?.job) {
+    throw new Error(data?.error || `Не удалось запустить загрузку (${res.status})`);
+  }
+  return data.job as YouTubeDownloadJob;
+}
+
+export async function fetchYouTubeDownloadJob(jobId: string): Promise<YouTubeDownloadJob | null> {
+  try {
+    const res = await fetchWithTimeout(`/api/audio/youtube/jobs/${encodeURIComponent(jobId)}`, {}, 8000);
+    const data = await safeParseJson<{ success: boolean; job: YouTubeDownloadJob }>(res);
+    if (data?.success && data.job) return data.job;
+  } catch {
+    // Polling error handled gracefully
+  }
+  return null;
+}
+
+export async function listYouTubeDownloadJobsServer(): Promise<YouTubeDownloadJob[]> {
+  try {
+    const res = await fetchWithTimeout('/api/audio/youtube/jobs', {}, 8000);
+    const data = await safeParseJson<{ success: boolean; jobs: YouTubeDownloadJob[] }>(res);
+    if (data?.success && Array.isArray(data.jobs)) return data.jobs;
+  } catch {
+    // ignore
+  }
+  return [];
+}
+
+// =========================================================================
+// PORTABLE FULL BACKUP ARCHIVE (.ZIP) CLIENT
+// =========================================================================
+
+export interface BackupIdbMediaEntry {
+  key: string;
+  base64: string;
+  mimeType?: string;
+}
+
+export interface BackupClientSnapshotPayload {
+  session?: any;
+  vault?: { items?: any[]; categories?: string[] };
+  initiative?: { playerDatabase?: any[]; monsterDatabase?: any[]; encounter?: any };
+  activeCampaign?: any;
+  campaigns?: any[];
+  loreItems?: any[];
+  mapCategories?: string[];
+  audioPlaylists?: any[];
+  soundEffects?: any[];
+  localStoragePrefs?: Record<string, string>;
+  idbMediaEntries?: BackupIdbMediaEntry[];
+}
+
+export interface BackupArchiveStats {
+  tabsCount: number;
+  mapsCount: number;
+  propsCount: number;
+  tracksCount: number;
+  sfxCount: number;
+  effectsCount: number;
+  vaultCount: number;
+  loreCount: number;
+  campaignsCount: number;
+  diskFilesCount: number;
+  idbMediaCount: number;
+  totalBytes: number;
+}
+
+export interface BackupInspectResult {
+  valid: boolean;
+  format: string;
+  createdAt: number;
+  isFullBackup: boolean;
+  manifest?: {
+    format: string;
+    createdAt: number;
+    appName: string;
+    stats: BackupArchiveStats;
+  };
+  stats: BackupArchiveStats;
+}
+
+export interface BackupImportServerResult {
+  success: boolean;
+  mode: 'merge' | 'replace';
+  restoredDiskFiles: number;
+  skippedDiskFiles: number;
+  clientSnapshot: BackupClientSnapshotPayload | null;
+  session: any;
+  vault: { items: any[]; categories: string[] };
+  initiative: any;
+  error?: string;
+}
+
+export async function exportBackupZipServer(
+  snapshot: BackupClientSnapshotPayload
+): Promise<{ blob: Blob; filename: string }> {
+  const res = await fetchWithTimeout('/api/backup/export', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(snapshot),
+  }, 300000);
+
+  if (!res.ok) {
+    let errText = `HTTP ${res.status}`;
+    try {
+      const json = await res.json();
+      if (json?.error) errText = json.error;
+    } catch {
+      // ignore
+    }
+    throw new Error(errText);
+  }
+
+  const disposition = res.headers.get('content-disposition') || '';
+  const match = /filename="?([^"]+)"?/i.exec(disposition);
+  const filename = match?.[1] || `aethermap-backup-${new Date().toISOString().slice(0, 10)}.zip`;
+  const blob = await res.blob();
+  return { blob, filename };
+}
+
+export async function inspectBackupZipServer(archiveFile: File): Promise<BackupInspectResult> {
+  const formData = new FormData();
+  formData.append('archive', archiveFile);
+
+  const res = await fetchWithTimeout('/api/backup/inspect', {
+    method: 'POST',
+    body: formData,
+  }, 60000);
+  const data = await res.json();
+  if (!res.ok || !data?.success) {
+    throw new Error(data?.error || `Ошибка чтения архива (${res.status})`);
+  }
+  return {
+    valid: Boolean(data.valid),
+    format: String(data.format || 'unknown'),
+    createdAt: Number(data.createdAt || Date.now()),
+    isFullBackup: Boolean(data.isFullBackup),
+    manifest: data.manifest,
+    stats: data.stats,
+  };
+}
+
+export async function importBackupZipServer(
+  archiveFile: File,
+  mode: 'merge' | 'replace'
+): Promise<BackupImportServerResult> {
+  const formData = new FormData();
+  formData.append('mode', mode);
+  formData.append('archive', archiveFile);
+
+  const res = await fetchWithTimeout('/api/backup/import', {
+    method: 'POST',
+    body: formData,
+  }, 300000);
+  const data = await res.json();
+  if (!res.ok || !data?.success) {
+    throw new Error(data?.error || `Ошибка импорта архива (${res.status})`);
+  }
+  return data as BackupImportServerResult;
+}

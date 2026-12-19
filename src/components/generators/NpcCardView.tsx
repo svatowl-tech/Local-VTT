@@ -139,14 +139,14 @@ export const NpcCardView: React.FC<Props> = ({
               (npc as any).avatarUrl = imgUrl;
               (npc as any).tokenImg = imgUrl;
               (npc as any).img = imgUrl;
-              if (onShowToast) onShowToast(`Арт Polza AI применён к ${npc.fullName}`);
+              if (onShowToast) onShowToast(`Иллюстрация применена к ${npc.fullName}`);
             }}
             onPlaceOnTable={
               onImportMapItem
                 ? (imgUrl) => {
                     const token = createNpcTokenItem({ ...npc, avatarUrl: imgUrl } as any);
                     onImportMapItem(token);
-                    if (onShowToast) onShowToast(`Токен с артом Polza AI добавлен на стол`);
+                    if (onShowToast) onShowToast(`Токен ${npc.fullName} добавлен на стол`);
                   }
                 : undefined
             }

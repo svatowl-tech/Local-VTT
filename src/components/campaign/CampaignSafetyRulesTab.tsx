@@ -14,6 +14,7 @@ import { CampaignSafetyState, CampaignHomebrewRule } from '../../types/campaignT
 import { campaignService } from '../../services/campaignService';
 import { audioEngine } from '../../services/audioEngine';
 import { PolzaQuickInlineGenerator } from '../polza/PolzaQuickInlineGenerator';
+import { useAiConfig } from '../../services/aiConfigService';
 
 interface Props {
   safety: CampaignSafetyState;
@@ -23,6 +24,7 @@ interface Props {
 export const CampaignSafetyRulesTab: React.FC<Props> = ({ safety, homebrewRules }) => {
   const rules = homebrewRules || safety?.houseRules || [];
   const [isCreatingRule, setIsCreatingRule] = useState(false);
+  const { isAiEnabled } = useAiConfig();
   const [newLine, setNewLine] = useState('');
   const [newVeil, setNewVeil] = useState('');
 
@@ -193,21 +195,23 @@ export const CampaignSafetyRulesTab: React.FC<Props> = ({ safety, homebrewRules 
         </div>
       </div>
 
-      {/* Быстрый генератор Polza AI для Домашних Правил */}
-      <div className="bg-zinc-900/80 border border-amber-500/30 rounded-2xl p-3 shadow-md space-y-1.5">
-        <div className="flex items-center justify-between text-xs font-bold text-amber-400">
-          <span className="flex items-center gap-1.5">
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>ИИ-Генерация домашних правил и механик в Polza AI</span>
-          </span>
-          <span className="text-[10px] text-zinc-400 font-normal">Сгенерирует формулировку правила, кастомную механику или модификатор</span>
+      {/* Быстрый ИИ-генератор для Домашних Правил */}
+      {isAiEnabled && (
+        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-3 space-y-1.5">
+          <div className="flex items-center justify-between text-xs font-medium text-amber-400">
+            <span className="flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>ИИ-генерация домашних правил и механик</span>
+            </span>
+            <span className="text-[11px] text-zinc-500 font-normal">Формулировка правила, механика или модификатор</span>
+          </div>
+          <PolzaQuickInlineGenerator
+            entityType="rule"
+            placeholder="Промпт для правила (например: Правило критических промахов, механика травм и безумия, кастомный отдых)..."
+            buttonLabel="Сгенерировать правило"
+          />
         </div>
-        <PolzaQuickInlineGenerator
-          entityType="rule"
-          placeholder="Промпт для правила (например: Правило критических промахов, механика травм и безумия, кастомный отдых)..."
-          buttonLabel="Сгенерировать Правило"
-        />
-      </div>
+      )}
 
       {/* 3. Домашние правила мастера (Homebrew Rules) */}
       <div className="bg-zinc-900/80 border border-zinc-800 rounded-2xl p-4 space-y-3">

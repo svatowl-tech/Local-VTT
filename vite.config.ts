@@ -20,9 +20,22 @@ export default defineConfig(() => {
       __APP_VERSION__: JSON.stringify(getAppVersion()),
     },
     resolve: {
+      dedupe: ['react', 'react-dom'],
       alias: {
         '@': path.resolve(__dirname, '.'),
       },
+    },
+    optimizeDeps: {
+      include: [
+        'react',
+        'react-dom',
+        'react-dom/client',
+        'react/jsx-runtime',
+        'react/jsx-dev-runtime',
+        'lucide-react',
+        'qrcode',
+        'jszip',
+      ],
     },
     esbuild: {
       target: 'es2018',

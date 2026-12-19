@@ -27,6 +27,7 @@ import { polzaService } from '../../services/polzaService';
 import { copyToClipboard } from '../../utils/clipboardUtils';
 import { AiEndpointConfigBar } from './AiEndpointConfigBar';
 import { diskAssetAutoSync } from '../../services/diskAssetAutoSync';
+import { runAiAssist } from '../../services/aiConfigService';
 
 interface PolzaImageModalProps {
   isOpen: boolean;
@@ -224,6 +225,31 @@ export const PolzaImageModal: React.FC<PolzaImageModalProps> = ({
     }
   };
 
+  const handleGeneratePromptFromScene = async () => {
+    setIsGeneratingPrompt(true);
+    setErrorMsg(null);
+    try {
+      const res = await runAiAssist('art_prompt', {
+        name: entity.name,
+        category: entity.category || entity.type,
+        description: entity.description || entity.appearance || entity.subtitle || '',
+        tags: entity.tags || [],
+        extra: [entity.race, entity.classType, entity.environment, customInstructions]
+          .filter(Boolean)
+          .join(', '),
+      });
+      if (res.success && res.text) {
+        setPrompt(res.text);
+      } else {
+        setErrorMsg(res.error || 'Не удалось составить промпт через текстовый ИИ');
+      }
+    } catch (e: any) {
+      setErrorMsg(e?.message || 'Ошибка при составлении промпта');
+    } finally {
+      setIsGeneratingPrompt(false);
+    }
+  };
+
   const handleStyleChange = (style: PolzaArtStylePreset) => {
     setSelectedStyle(style);
     polzaService.setStoredStyle(style);
@@ -295,8 +321,8 @@ export const PolzaImageModal: React.FC<PolzaImageModalProps> = ({
         throw new Error('Изображение не было получено в ответе');
       }
     } catch (err: any) {
-      console.error('[PolzaImageModal] Generation error:', err);
-      setErrorMsg(err.message || 'Ошибка генерации изображения через OpenAI API');
+      console.error('[CustomAiImageModal] Generation error:', err);
+      setErrorMsg(err.message || 'Ошибка генерации изображения (Custom API)');
     } finally {
       setIsGeneratingImage(false);
     }
@@ -403,13 +429,10 @@ export const PolzaImageModal: React.FC<PolzaImageModalProps> = ({
             </div>
             <div>
               <div className="flex items-center space-x-2">
-                <h2 className="text-base font-semibold text-zinc-100">Генератор графики (OpenAI API)</h2>
-                <span className="px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider bg-amber-500/10 text-amber-400 border border-amber-500/20 rounded-full">
-                  Images API
-                </span>
+                <h2 className="text-base font-semibold text-zinc-100">Генератор изображений (Custom API)</h2>
               </div>
               <p className="text-xs text-zinc-400">
-                Создание визуалов для: <span className="text-amber-300 font-medium">{entity.name}</span>{' '}
+                Создание иллюстрации для: <span className="text-amber-300 font-medium">{entity.name}</span>{' '}
                 {entity.category && `(${entity.category})`}
               </p>
             </div>
@@ -550,20 +573,32 @@ export const PolzaImageModal: React.FC<PolzaImageModalProps> = ({
 
             {/* 4. Prompt Textarea & Smart Generator */}
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
                 <label className="text-xs font-semibold text-zinc-300 flex items-center space-x-1.5">
                   <Wand2 className="w-3.5 h-3.5 text-amber-400" />
                   <span>Промпт для модели</span>
                 </label>
-                <button
-                  type="button"
-                  onClick={() => generateSmartPrompt(selectedStyle)}
-                  disabled={isGeneratingPrompt || isGeneratingImage}
-                  className="text-xs text-amber-400 hover:text-amber-300 flex items-center space-x-1 disabled:opacity-50 font-medium cursor-pointer"
-                >
-                  <RefreshCw className={`w-3 h-3 ${isGeneratingPrompt ? 'animate-spin' : ''}`} />
-                  <span>Перегенерировать промпт</span>
-                </button>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={handleGeneratePromptFromScene}
+                    disabled={isGeneratingPrompt || isGeneratingImage}
+                    title="Составить подробный промпт через текстовую модель из контекста сцены"
+                    className="text-xs text-amber-400 hover:text-amber-300 flex items-center space-x-1 disabled:opacity-50 font-medium cursor-pointer"
+                  >
+                    <Sparkles className="w-3 h-3" />
+                    <span>Промпт по сцене</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => generateSmartPrompt(selectedStyle)}
+                    disabled={isGeneratingPrompt || isGeneratingImage}
+                    className="text-xs text-zinc-400 hover:text-zinc-200 flex items-center space-x-1 disabled:opacity-50 font-medium cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${isGeneratingPrompt ? 'animate-spin' : ''}`} />
+                    <span>По шаблону</span>
+                  </button>
+                </div>
               </div>
 
               <textarea
@@ -686,7 +721,7 @@ export const PolzaImageModal: React.FC<PolzaImageModalProps> = ({
                   <Palette className="w-10 h-10 stroke-1" />
                   <p className="text-xs text-zinc-400">Нажмите «Сгенерировать арт»</p>
                   <p className="text-[11px] text-zinc-600 max-w-xs">
-                    Укажите адрес OpenAI-совместимого сервера изображений (OpenAI, LocalAI и др.), выберите модель и сгенерируйте арт.
+                    Укажите адрес Custom API сервера изображений в настройках, выберите модель и сгенерируйте иллюстрацию.
                   </p>
                 </div>
               )}

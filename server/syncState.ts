@@ -330,6 +330,137 @@ export function updateSessionState(partial: Partial<TabletopSessionState>): Tabl
   return currentSessionState;
 }
 
+export function replaceSessionState(incoming: Partial<TabletopSessionState>): TabletopSessionState {
+  const safeTabs = Array.isArray(incoming.tabs) && incoming.tabs.length > 0 ? incoming.tabs : currentSessionState.tabs;
+  const activeTabId =
+    incoming.activeTabId && safeTabs?.some((t) => t.id === incoming.activeTabId)
+      ? incoming.activeTabId
+      : safeTabs?.[0]?.id || currentSessionState.activeTabId;
+
+  currentSessionState = {
+    ...currentSessionState,
+    ...incoming,
+    tabs: safeTabs,
+    activeTabId,
+    maps: Array.isArray(incoming.maps) ? incoming.maps : currentSessionState.maps,
+    camera: { ...currentSessionState.camera, ...(incoming.camera || {}) },
+    fog: { ...currentSessionState.fog, ...(incoming.fog || {}) },
+    grid: { ...currentSessionState.grid, ...(incoming.grid || {}) },
+    playerBlackout: { ...currentSessionState.playerBlackout, ...(incoming.playerBlackout || {}) },
+    layersConfig: incoming.layersConfig || currentSessionState.layersConfig,
+    laserPointer: null,
+    updatedAt: Date.now(),
+  };
+  syncActiveTabOnServer();
+  persistSessionSync();
+  return currentSessionState;
+}
+
+export function mergeSessionState(incoming: Partial<TabletopSessionState>): TabletopSessionState {
+  const existingTabs = Array.isArray(currentSessionState.tabs) ? [...currentSessionState.tabs] : [];
+  const existingTabIds = new Set(existingTabs.map((t) => t.id));
+  const incomingTabs = Array.isArray(incoming.tabs) ? incoming.tabs : [];
+
+  for (const tab of incomingTabs) {
+    if (!tab || typeof tab !== 'object') continue;
+    if (!existingTabIds.has(tab.id)) {
+      existingTabs.push(tab);
+      existingTabIds.add(tab.id);
+    } else {
+      const sameName = existingTabs.some((t) => t.id === tab.id && t.name === tab.name);
+      if (!sameName) {
+        const cloned = {
+          ...tab,
+          id: `tab-imp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        };
+        existingTabs.push(cloned);
+        existingTabIds.add(cloned.id);
+      }
+    }
+  }
+
+  const existingMaps = Array.isArray(currentSessionState.maps) ? [...currentSessionState.maps] : [];
+  const existingMapIds = new Set(existingMaps.map((m) => m.id));
+  const incomingMaps = Array.isArray(incoming.maps) ? incoming.maps : [];
+  for (const map of incomingMaps) {
+    if (map && map.id && !existingMapIds.has(map.id)) {
+      existingMaps.push(map);
+      existingMapIds.add(map.id);
+    }
+  }
+
+  const existingCats = new Set<string>([
+    ...(currentSessionState.mapCategories || []),
+    ...(incoming.mapCategories || []),
+  ]);
+
+  currentSessionState = {
+    ...currentSessionState,
+    tabs: existingTabs,
+    maps: existingMaps,
+    mapCategories: existingCats.size > 0 ? Array.from(existingCats) : currentSessionState.mapCategories,
+    updatedAt: Date.now(),
+  };
+  syncActiveTabOnServer();
+  persistSessionSync();
+  return currentSessionState;
+}
+
+export function replaceInitiativeState(incoming: Partial<FullInitiativeServerState>): FullInitiativeServerState {
+  currentInitiativeState = {
+    playerDatabase: Array.isArray(incoming.playerDatabase)
+      ? incoming.playerDatabase
+      : currentInitiativeState.playerDatabase,
+    monsterDatabase: Array.isArray(incoming.monsterDatabase)
+      ? incoming.monsterDatabase
+      : currentInitiativeState.monsterDatabase,
+    encounter: incoming.encounter
+      ? {
+          ...currentInitiativeState.encounter,
+          ...incoming.encounter,
+        }
+      : currentInitiativeState.encounter,
+  };
+  currentSessionState = {
+    ...currentSessionState,
+    initiative: currentInitiativeState.encounter,
+    updatedAt: Date.now(),
+  };
+  persistInitiativeSync();
+  persistSessionSync();
+  return currentInitiativeState;
+}
+
+export function mergeInitiativeState(incoming: Partial<FullInitiativeServerState>): FullInitiativeServerState {
+  const curPlayers = currentInitiativeState.playerDatabase || [];
+  const curPlayerIds = new Set(curPlayers.map((p) => p.id));
+  const nextPlayers = [...curPlayers];
+  for (const p of incoming.playerDatabase || []) {
+    if (p?.id && !curPlayerIds.has(p.id)) {
+      nextPlayers.push(p);
+      curPlayerIds.add(p.id);
+    }
+  }
+
+  const curMonsters = currentInitiativeState.monsterDatabase || [];
+  const curMonsterIds = new Set(curMonsters.map((m) => m.id));
+  const nextMonsters = [...curMonsters];
+  for (const m of incoming.monsterDatabase || []) {
+    if (m?.id && !curMonsterIds.has(m.id)) {
+      nextMonsters.push(m);
+      curMonsterIds.add(m.id);
+    }
+  }
+
+  currentInitiativeState = {
+    ...currentInitiativeState,
+    playerDatabase: nextPlayers,
+    monsterDatabase: nextMonsters,
+  };
+  persistInitiativeSync();
+  return currentInitiativeState;
+}
+
 export function addDrawingStroke(stroke: TabletopSessionState['drawings'][0]): TabletopSessionState {
   currentSessionState = {
     ...currentSessionState,

@@ -15,6 +15,8 @@ import {
 import { CampaignSessionEntry, CampaignTimelineEvent } from '../../types/campaignTypes';
 import { campaignService } from '../../services/campaignService';
 import { PolzaQuickInlineGenerator } from '../polza/PolzaQuickInlineGenerator';
+import { useAiConfig, runAiAssist } from '../../services/aiConfigService';
+import { AiAssistInlinePanel } from '../ai/AiAssistInlinePanel';
 
 interface Props {
   sessions: CampaignSessionEntry[];
@@ -26,6 +28,44 @@ export const CampaignSessionsTimelineTab: React.FC<Props> = ({ sessions, timelin
   const [expandedSessionId, setExpandedSessionId] = useState<string | null>(sessions[0]?.id || null);
   const [isCreatingSession, setIsCreatingSession] = useState(false);
   const [isCreatingTimeline, setIsCreatingTimeline] = useState(false);
+  const { isAiEnabled } = useAiConfig();
+  const [aiPanel, setAiPanel] = useState<{
+    task: 'session_summary' | 'master_notes';
+    title: string;
+    loading: boolean;
+    text?: string;
+    error?: string;
+    controller?: AbortController;
+  } | null>(null);
+
+  const runSessionAssist = async (task: 'session_summary' | 'master_notes') => {
+    aiPanel?.controller?.abort();
+    const controller = new AbortController();
+    const latest = sessions[0];
+    const panelTitle = task === 'session_summary' ? 'Итог сессии' : 'Заметки мастера';
+    setAiPanel({ task, title: panelTitle, loading: true, controller });
+    try {
+      const res = await runAiAssist(
+        task,
+        {
+          name: title || latest?.title || `Сессия ${sessionNum}`,
+          notes: summary || latest?.summary || '',
+          description: prepGoals || latest?.prepGoals || secretsText || '',
+          extra: inGameDate || latest?.inGameDate || '',
+        },
+        { signal: controller.signal }
+      );
+      if (controller.signal.aborted) return;
+      if (res.success && res.text) {
+        setAiPanel({ task, title: panelTitle, loading: false, text: res.text });
+      } else {
+        setAiPanel({ task, title: panelTitle, loading: false, error: res.error || 'Не удалось получить ответ' });
+      }
+    } catch (err: any) {
+      if (err?.name === 'AbortError') return;
+      setAiPanel({ task, title: panelTitle, loading: false, error: err?.message || 'Ошибка сети' });
+    }
+  };
 
   // Session Form
   const [title, setTitle] = useState('');
@@ -145,33 +185,72 @@ export const CampaignSessionsTimelineTab: React.FC<Props> = ({ sessions, timelin
         )}
       </div>
 
-      {/* Быстрый генератор Polza AI для Сессий и Таймлайна */}
-      <div className="bg-zinc-900/80 border border-amber-500/30 rounded-2xl p-3 shadow-md space-y-1.5">
-        <div className="flex items-center justify-between text-xs font-bold text-amber-400">
-          <span className="flex items-center gap-1.5">
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>
-              {activeSubTab === 'sessions'
-                ? 'ИИ-Генерация плана/отчета сессии в Polza AI'
-                : 'ИИ-Генерация хроники и событий таймлайна в Polza AI'}
+      {/* Быстрый ИИ-генератор и помощник для Сессий и Таймлайна */}
+      {isAiEnabled && (
+        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-3 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-amber-400">
+            <span className="flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>
+                {activeSubTab === 'sessions'
+                  ? 'ИИ-помощник для сессий'
+                  : 'ИИ-генерация событий таймлайна'}
+              </span>
             </span>
-          </span>
-          <span className="text-[10px] text-zinc-400 font-normal">
-            {activeSubTab === 'sessions'
-              ? 'Сгенерирует тему сессии, ключевые события и секреты'
-              : 'Сгенерирует историческое событие или веху'}
-          </span>
+            {activeSubTab === 'sessions' && (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void runSessionAssist('session_summary')}
+                  className="px-2 py-1 rounded-md border border-zinc-700 bg-zinc-950 hover:bg-zinc-800 text-[11px] font-medium text-zinc-200 cursor-pointer"
+                >
+                  Итог сессии
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void runSessionAssist('master_notes')}
+                  className="px-2 py-1 rounded-md border border-zinc-700 bg-zinc-950 hover:bg-zinc-800 text-[11px] font-medium text-zinc-200 cursor-pointer"
+                >
+                  Заметки мастера
+                </button>
+              </div>
+            )}
+          </div>
+          <PolzaQuickInlineGenerator
+            entityType={activeSubTab === 'sessions' ? 'session' : 'timeline'}
+            placeholder={
+              activeSubTab === 'sessions'
+                ? 'Промпт для сессии (например: Штурм крепости огров, дипломатический бал у герцога)...'
+                : 'Промпт для события таймлайна (например: Падение древней империи, битва при Долине Ледяного Ветра)...'
+            }
+            buttonLabel={activeSubTab === 'sessions' ? 'Сгенерировать сессию' : 'Сгенерировать событие'}
+          />
+          {aiPanel && (
+            <AiAssistInlinePanel
+              title={aiPanel.title}
+              isLoading={aiPanel.loading}
+              error={aiPanel.error}
+              text={aiPanel.text}
+              onRetry={() => void runSessionAssist(aiPanel.task)}
+              onCancel={() => {
+                aiPanel.controller?.abort();
+                setAiPanel(null);
+              }}
+              onApply={(text) => {
+                if (aiPanel.task === 'session_summary') {
+                  setSummary(text);
+                } else {
+                  setPrepGoals(text);
+                }
+                setIsCreatingSession(true);
+                setAiPanel(null);
+              }}
+              applyLabel="Вставить в форму"
+              onClose={() => setAiPanel(null)}
+            />
+          )}
         </div>
-        <PolzaQuickInlineGenerator
-          entityType={activeSubTab === 'sessions' ? 'session' : 'timeline'}
-          placeholder={
-            activeSubTab === 'sessions'
-              ? 'Промпт для сессии (например: Штурм крепости огров, дипломатический бал у герцога)...'
-              : 'Промпт для события таймлайна (например: Падение древней империи, битва при Долине Ледяного Ветра)...'
-          }
-          buttonLabel={activeSubTab === 'sessions' ? 'Сгенерировать Сессию' : 'Сгенерировать Событие'}
-        />
-      </div>
+      )}
 
       {/* 2. Модалка создания сессии */}
       {isCreatingSession && (

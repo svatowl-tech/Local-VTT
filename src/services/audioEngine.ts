@@ -11,6 +11,9 @@ import {
 
 type AudioListener = () => void;
 
+const CUSTOM_PLAYLISTS_STORAGE_KEY = 'aethermap_custom_audio_playlists_v1';
+const CUSTOM_SFX_STORAGE_KEY = 'aethermap_custom_audio_sfx_v1';
+
 class AudioEngine {
   private audioElement: HTMLAudioElement | null = null;
   private isHostReceiver: boolean = false;
@@ -48,6 +51,7 @@ class AudioEngine {
   private blobUrlCache: Map<string, string> = new Map();
 
   constructor() {
+    this.restoreCustomAudioFromStorage();
     if (typeof window !== 'undefined') {
       this.audioElement = new Audio();
       this.audioElement.volume = this.volume;
@@ -86,6 +90,104 @@ class AudioEngine {
         }
       });
     }
+  }
+
+  private restoreCustomAudioFromStorage(): void {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    try {
+      const rawPl = localStorage.getItem(CUSTOM_PLAYLISTS_STORAGE_KEY);
+      if (rawPl) {
+        const parsed: AudioPlaylist[] = JSON.parse(rawPl);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          this.loadDiscoveredPlaylists(parsed);
+        }
+      }
+      const rawSfx = localStorage.getItem(CUSTOM_SFX_STORAGE_KEY);
+      if (rawSfx) {
+        const parsedSfx: SoundEffect[] = JSON.parse(rawSfx);
+        if (Array.isArray(parsedSfx) && parsedSfx.length > 0) {
+          this.loadDiscoveredSFX(parsedSfx);
+        }
+      }
+    } catch {
+      // Ignore corrupt storage
+    }
+  }
+
+  private persistCustomAudioToStorage(): void {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    try {
+      const defaultIds = new Set(DEFAULT_PLAYLISTS.map((p) => p.id));
+      const customPlaylists = this.playlists
+        .map((pl) => {
+          const nonDiskTracks = pl.tracks.filter(
+            (t) => t.url && !t.url.startsWith('/api/assets/file/') && !t.url.startsWith('blob:')
+          );
+          const isDefault = defaultIds.has(pl.id);
+          if (!isDefault) {
+            return { ...pl, tracks: nonDiskTracks };
+          }
+          const defPl = DEFAULT_PLAYLISTS.find((d) => d.id === pl.id);
+          const defTrackIds = new Set((defPl?.tracks || []).map((t) => t.id));
+          const addedCustomTracks = nonDiskTracks.filter((t) => !defTrackIds.has(t.id));
+          if (addedCustomTracks.length === 0) return null;
+          return { ...pl, tracks: addedCustomTracks };
+        })
+        .filter((p): p is AudioPlaylist => Boolean(p));
+
+      localStorage.setItem(CUSTOM_PLAYLISTS_STORAGE_KEY, JSON.stringify(customPlaylists));
+
+      const customSfx = this.soundEffects.filter(
+        (s) => !s.id.startsWith('sfx-preset-') && (!s.url || (!s.url.startsWith('/api/assets/file/') && !s.url.startsWith('blob:')))
+      );
+      localStorage.setItem(CUSTOM_SFX_STORAGE_KEY, JSON.stringify(customSfx));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
+  public exportCustomPlaylists(): AudioPlaylist[] {
+    const defaultIds = new Set(DEFAULT_PLAYLISTS.map((p) => p.id));
+    return this.playlists
+      .map((pl) => {
+        const portableTracks = pl.tracks.filter((t) => t.url && !t.url.startsWith('blob:'));
+        if (!defaultIds.has(pl.id)) {
+          return { ...pl, tracks: portableTracks };
+        }
+        const defPl = DEFAULT_PLAYLISTS.find((d) => d.id === pl.id);
+        const defUrls = new Set((defPl?.tracks || []).map((t) => t.url));
+        const extraTracks = portableTracks.filter((t) => !defUrls.has(t.url));
+        if (extraTracks.length === 0) return null;
+        return { ...pl, tracks: extraTracks };
+      })
+      .filter((p): p is AudioPlaylist => Boolean(p));
+  }
+
+  public exportCustomSoundEffects(): SoundEffect[] {
+    return this.soundEffects.filter(
+      (s) => !s.id.startsWith('sfx-preset-') && (!s.url || !s.url.startsWith('blob:'))
+    );
+  }
+
+  public applyBackupPlaylists(
+    incomingPlaylists: AudioPlaylist[] = [],
+    incomingSfx: SoundEffect[] = [],
+    mode: 'merge' | 'replace' = 'merge'
+  ): void {
+    if (mode === 'replace') {
+      this.playlists = JSON.parse(JSON.stringify(DEFAULT_PLAYLISTS));
+      this.soundEffects = this.soundEffects.filter((s) => s.id.startsWith('sfx-preset-'));
+    }
+
+    if (Array.isArray(incomingPlaylists) && incomingPlaylists.length > 0) {
+      this.loadDiscoveredPlaylists(incomingPlaylists);
+    }
+    if (Array.isArray(incomingSfx) && incomingSfx.length > 0) {
+      this.loadDiscoveredSFX(incomingSfx);
+    }
+
+    this.persistCustomAudioToStorage();
+    this.notifyListeners();
   }
 
   public subscribe(listener: AudioListener): () => void {
@@ -574,6 +676,7 @@ class AudioEngine {
       tracks: [],
     };
     this.playlists = [...this.playlists, newPlaylist];
+    this.persistCustomAudioToStorage();
     this.notifyListeners();
     return newPlaylist;
   }
@@ -601,6 +704,7 @@ class AudioEngine {
       }
     }
 
+    this.persistCustomAudioToStorage();
     this.notifyListeners();
     return newTrack;
   }
@@ -627,6 +731,7 @@ class AudioEngine {
       this.nextTrack();
     }
 
+    this.persistCustomAudioToStorage();
     this.notifyListeners();
   }
 
@@ -638,6 +743,7 @@ class AudioEngine {
       if (this.audioElement) this.audioElement.pause();
       this.isPlaying = false;
     }
+    this.persistCustomAudioToStorage();
     this.notifyListeners();
   }
 
@@ -648,12 +754,14 @@ class AudioEngine {
       id: `sfx-custom-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
     };
     this.soundEffects = [...this.soundEffects, newSfx];
+    this.persistCustomAudioToStorage();
     this.notifyListeners();
     return newSfx;
   }
 
   public removeSoundEffect(id: string): void {
     this.soundEffects = this.soundEffects.filter((s) => s.id !== id);
+    this.persistCustomAudioToStorage();
     this.notifyListeners();
   }
 

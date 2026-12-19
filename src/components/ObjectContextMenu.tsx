@@ -27,6 +27,7 @@ import { COLOR_THEMES } from '../utils/layerHierarchy';
 import { LAYER_ICON_MAP } from './CreateCustomLayerModal';
 import { PolzaJsonGenerateButton } from './polza/PolzaJsonGenerateButton';
 import { PolzaGenerateButton } from './polza/PolzaGenerateButton';
+import { useAiConfig } from '../services/aiConfigService';
 
 export interface ContextMenuPosition {
   x: number;
@@ -67,6 +68,7 @@ export const ObjectContextMenu: React.FC<Props> = ({
   onDeleteMap,
   onOpenFullBindingModal,
 }) => {
+  const { isAiEnabled } = useAiConfig();
   const menuRef = useRef<HTMLDivElement>(null);
 
   // Close on click outside or escape key
@@ -259,43 +261,45 @@ export const ObjectContextMenu: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Polza AI Integration Section */}
-      <div className="p-2 space-y-1 bg-amber-500/5">
-        <span className="px-2 py-0.5 text-[10px] font-bold text-amber-400 uppercase tracking-wider block flex items-center justify-between">
-          <span>Polza AI Генератор:</span>
-          <Sparkles className="w-3 h-3 text-amber-400" />
-        </span>
-        <div className="space-y-1">
-          <PolzaJsonGenerateButton
-            entityType="location"
-            initialOptions={{
-              existingMapName: mapItem.name,
-              userPrompt: `Создать полный лор и описание для локации карты "${mapItem.name}"`,
-            }}
-            onGenerated={(jsonData) => {
-              if (jsonData && (jsonData.description || jsonData.contentMarkdown)) {
-                onUpdateMapItem(mapItem.id, {
-                  description: jsonData.description || jsonData.contentMarkdown,
-                });
-              }
-            }}
-            variant="full"
-            label="Заполнить лор карты через Polza AI"
-          />
-          <PolzaGenerateButton
-            entity={{
-              type: 'location',
-              name: mapItem.name,
-              description: mapItem.description || `Fantasy battlemap ${mapItem.name}`,
-            }}
-            onApplyImage={(imgUrl) => {
-              onUpdateMapItem(mapItem.id, { url: imgUrl });
-            }}
-            variant="full"
-            label="Сгенерировать Арт карты в Polza AI"
-          />
+      {/* Custom API AI Section */}
+      {isAiEnabled && (
+        <div className="p-2 space-y-1 bg-amber-500/5">
+          <span className="px-2 py-0.5 text-[10px] font-bold text-amber-400 uppercase tracking-wider flex items-center justify-between">
+            <span>ИИ-помощник:</span>
+            <Sparkles className="w-3 h-3 text-amber-400" />
+          </span>
+          <div className="space-y-1">
+            <PolzaJsonGenerateButton
+              entityType="location"
+              initialOptions={{
+                existingMapName: mapItem.name,
+                userPrompt: `Создать полный лор и описание для локации карты "${mapItem.name}"`,
+              }}
+              onGenerated={(jsonData) => {
+                if (jsonData && (jsonData.description || jsonData.contentMarkdown)) {
+                  onUpdateMapItem(mapItem.id, {
+                    description: jsonData.description || jsonData.contentMarkdown,
+                  });
+                }
+              }}
+              variant="full"
+              label="Заполнить лор карты"
+            />
+            <PolzaGenerateButton
+              entity={{
+                type: 'location',
+                name: mapItem.name,
+                description: mapItem.description || `Fantasy battlemap ${mapItem.name}`,
+              }}
+              onApplyImage={(imgUrl) => {
+                onUpdateMapItem(mapItem.id, { url: imgUrl });
+              }}
+              variant="full"
+              label="Сгенерировать иллюстрацию карты"
+            />
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Lock & Visibility Toggles */}
       <div className="p-1.5 space-y-0.5">

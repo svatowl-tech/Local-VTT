@@ -121,8 +121,8 @@ export const TreasureCardView: React.FC<Props> = ({
               subtitle: `Уровень ${treasure.level} (${treasure.grandTotalValueGp} gp)`,
               description: `${rawText}. Содержит драгоценности: ${treasure.gems?.map((g) => g.name).join(', ') || ''}. Арт: ${treasure.artObjects?.map((a) => a.name).join(', ') || ''}. Магия: ${treasure.magicItems?.join(', ') || ''}`,
             }}
-            onApplyImage={(imgUrl) => {
-              if (onShowToast) onShowToast(`Арт Polza AI применён к сокровищу`);
+            onApplyImage={() => {
+              if (onShowToast) onShowToast(`Иллюстрация применена к сокровищу`);
             }}
             onPlaceOnTable={
               onImportMapItem
@@ -132,7 +132,7 @@ export const TreasureCardView: React.FC<Props> = ({
                       (token as any).img = imgUrl;
                       (token as any).tokenImg = imgUrl;
                       onImportMapItem(token);
-                      if (onShowToast) onShowToast(`Токен сокровища с артом Polza AI добавлен на стол`);
+                      if (onShowToast) onShowToast(`Токен сокровища добавлен на стол`);
                     }
                   }
                 : undefined

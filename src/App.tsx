@@ -8,23 +8,24 @@ import { ViewMode, MapItem, TabletopSessionState } from './types';
 
 const PlayerView = lazy(() => import('./components/PlayerView').then((m) => ({ default: m.PlayerView })));
 const MobileRemoteDeck = lazy(() => import('./components/remote/MobileRemoteDeck').then((m) => ({ default: m.MobileRemoteDeck })));
-const MapSelectorModal = lazy(() => import('./components/MapSelectorModal').then((m) => ({ default: m.MapSelectorModal })));
-const CustomMapUploadModal = lazy(() => import('./components/CustomMapUploadModal').then((m) => ({ default: m.CustomMapUploadModal })));
+const UnifiedFileLibraryModal = lazy(() => import('./components/library/UnifiedFileLibraryModal').then((m) => ({ default: m.UnifiedFileLibraryModal })));
+import type { FileLibrarySection } from './components/library/UnifiedFileLibraryModal';
 const GridOverlayConfigModal = lazy(() => import('./components/GridOverlayConfigModal').then((m) => ({ default: m.GridOverlayConfigModal })));
 const AudioPlayerModal = lazy(() => import('./components/AudioPlayerModal').then((m) => ({ default: m.AudioPlayerModal })));
 const SfxSoundboardPanel = lazy(() => import('./components/SfxSoundboardPanel').then((m) => ({ default: m.SfxSoundboardPanel })));
 const InitiativeModal = lazy(() => import('./components/InitiativeModal').then((m) => ({ default: m.InitiativeModal })));
 const LayersManagementModal = lazy(() => import('./components/LayersManagementModal').then((m) => ({ default: m.LayersManagementModal })));
 const ObjectLayerBindingModal = lazy(() => import('./components/ObjectLayerBindingModal').then((m) => ({ default: m.ObjectLayerBindingModal })));
-const UnifiedAssetFolderModal = lazy(() => import('./components/UnifiedAssetFolderModal').then((m) => ({ default: m.UnifiedAssetFolderModal })));
-const MapVaultModal = lazy(() => import('./components/MapVaultModal').then((m) => ({ default: m.MapVaultModal })));
 const SaveTabToVaultModal = lazy(() => import('./components/SaveTabToVaultModal').then((m) => ({ default: m.SaveTabToVaultModal })));
 const DevConsoleModal = lazy(() => import('./components/DevConsoleModal').then((m) => ({ default: m.DevConsoleModal })));
+const AiProviderSettingsModal = lazy(() => import('./components/ai/AiProviderSettingsModal').then((m) => ({ default: m.AiProviderSettingsModal })));
+import { subscribeOpenAiSettings } from './services/aiConfigService';
 import {
-  addMapToWorkspace,
   removeMapFromWorkspace,
   deleteServerAsset,
   moveServerAssetCategory,
+  uploadCustomMap,
+  uploadBatchAssetsToServer,
 } from './services/apiClient';
 import { diskAssetAutoSync, DiskSyncState } from './services/diskAssetAutoSync';
 import { tauriWindowManager } from './services/tauriWindowManager';
@@ -33,6 +34,7 @@ import { mapLibraryCatalog } from './services/mapLibraryCatalog';
 import { mapVaultService } from './services/mapVaultService';
 import { audioEngine } from './services/audioEngine';
 import { wsSyncClient } from './services/wsSyncClient';
+import { saveIDBMediaFile } from './services/db';
 
 export default function App() {
   const {
@@ -68,6 +70,9 @@ export default function App() {
     setPlayerTransition,
     openTabFromVault,
     placeVaultPortalOnMap,
+    createTabsFromMaps,
+    replaceOrUpdateMapAcrossTabs,
+    applyImportedSession,
   } = useTabletopSync();
   const [viewMode, setViewMode] = useState<ViewMode>('master');
   const [showEmergencyReset, setShowEmergencyReset] = useState<boolean>(false);
@@ -99,25 +104,51 @@ export default function App() {
   }, [loading]);
 
   // Modal states
-  const [isMapModalOpen, setIsMapModalOpen] = useState<boolean>(false);
-  const [isUploadModalOpen, setIsUploadModalOpen] = useState<boolean>(false);
+  const [isFileLibraryOpen, setIsFileLibraryOpen] = useState<boolean>(false);
+  const [isAiSettingsOpen, setIsAiSettingsOpen] = useState<boolean>(false);
+
+  useEffect(() => {
+    return subscribeOpenAiSettings(() => setIsAiSettingsOpen(true));
+  }, []);
+  const [fileLibrarySection, setFileLibrarySection] = useState<FileLibrarySection>('maps');
+  const [pendingBackupFile, setPendingBackupFile] = useState<File | null>(null);
   const [isGridModalOpen, setIsGridModalOpen] = useState<boolean>(false);
   const [isAudioModalOpen, setIsAudioModalOpen] = useState<boolean>(false);
   const [isSfxModalOpen, setIsSfxModalOpen] = useState<boolean>(false);
   const [isInitiativeModalOpen, setIsInitiativeModalOpen] = useState<boolean>(false);
   const [isLayersModalOpen, setIsLayersModalOpen] = useState<boolean>(false);
-  const [isUnifiedAssetsModalOpen, setIsUnifiedAssetsModalOpen] = useState<boolean>(false);
-  const [isVaultModalOpen, setIsVaultModalOpen] = useState<boolean>(false);
   const [isSaveTabModalOpen, setIsSaveTabModalOpen] = useState<boolean>(false);
   const [isDevConsoleOpen, setIsDevConsoleOpen] = useState<boolean>(false);
   const [vaultMapsCount, setVaultMapsCount] = useState<number>(() => mapVaultService.getAllItems().length);
+  const [libraryMaps, setLibraryMaps] = useState<MapItem[]>(() => mapLibraryCatalog.getMaps());
+  const [libraryCategories, setLibraryCategories] = useState<string[]>(() => mapLibraryCatalog.getCategories());
   const [selectedObjectForLayer, setSelectedObjectForLayer] = useState<MapItem | null>(null);
   const [diskSyncStatus, setDiskSyncStatus] = useState<DiskSyncState | null>(null);
+  const [dropToast, setDropToast] = useState<{ text: string; type: 'success' | 'info' | 'error' } | null>(null);
+
+  const showDropToast = useCallback((text: string, type: 'success' | 'info' | 'error' = 'info') => {
+    setDropToast({ text, type });
+  }, []);
+
+  useEffect(() => {
+    if (!dropToast) return;
+    const t = window.setTimeout(() => setDropToast(null), 4500);
+    return () => window.clearTimeout(t);
+  }, [dropToast]);
 
   // Subscribe to Map Vault updates for real-time count badges
   useEffect(() => {
     const unsub = mapVaultService.subscribe((items) => {
       setVaultMapsCount(items.length);
+    });
+    return unsub;
+  }, []);
+
+  // Subscribe to unified library catalog updates
+  useEffect(() => {
+    const unsub = mapLibraryCatalog.subscribe((maps, cats) => {
+      setLibraryMaps(maps);
+      setLibraryCategories(cats);
     });
     return unsub;
   }, []);
@@ -197,17 +228,172 @@ export default function App() {
     };
   }, [isStandalonePlayer, isMobileRemote, viewMode]);
 
-  const openMapLibrary = useCallback(() => setIsMapModalOpen(true), []);
-  const openUploadModal = useCallback(() => setIsUploadModalOpen(true), []);
+  const openFileLibrary = useCallback((section: FileLibrarySection, backupFile?: File | null) => {
+    setFileLibrarySection(section);
+    if (backupFile !== undefined) {
+      setPendingBackupFile(backupFile);
+    }
+    setIsFileLibraryOpen(true);
+  }, []);
+
+  const openMapLibrary = useCallback(() => openFileLibrary('maps'), [openFileLibrary]);
+  const openUploadModal = useCallback(() => openFileLibrary('maps'), [openFileLibrary]);
   const openGridConfig = useCallback(() => setIsGridModalOpen(true), []);
   const openLayersConfig = useCallback(() => setIsLayersModalOpen(true), []);
   const openAudioPlayer = useCallback(() => setIsAudioModalOpen(true), []);
   const openSfxSoundboard = useCallback(() => setIsSfxModalOpen(true), []);
   const openInitiative = useCallback(() => setIsInitiativeModalOpen(true), []);
-  const openUnifiedAssets = useCallback(() => setIsUnifiedAssetsModalOpen(true), []);
-  const openVault = useCallback(() => setIsVaultModalOpen(true), []);
+  const openUnifiedAssets = useCallback(() => openFileLibrary('lore_systems'), [openFileLibrary]);
+  const openVault = useCallback(() => openFileLibrary('vault'), [openFileLibrary]);
   const openSaveTabToVault = useCallback(() => setIsSaveTabModalOpen(true), []);
   const openDevConsole = useCallback(() => setIsDevConsoleOpen(true), []);
+
+  const handleExternalFilesDrop = useCallback(
+    async (files: File[]) => {
+      if (!files || files.length === 0) return;
+
+      const zipFile = files.find((f) => f.name.toLowerCase().endsWith('.zip'));
+      if (zipFile) {
+        openFileLibrary('backup', zipFile);
+        showDropToast(`Открыта проверка архива «${zipFile.name}»`, 'info');
+        return;
+      }
+
+      const audioFiles = files.filter(
+        (f) =>
+          f.type.startsWith('audio/') ||
+          /\.(mp3|wav|ogg|flac|m4a|aac|opus)$/i.test(f.name)
+      );
+      const mapFiles = files.filter(
+        (f) =>
+          f.type.startsWith('image/') ||
+          f.type.startsWith('video/') ||
+          /\.(png|jpg|jpeg|webp|gif|svg|bmp|mp4|webm|mov|m4v)$/i.test(f.name)
+      );
+
+      // 1. Handle OS Audio drop -> upload directly into music/Dropped/
+      if (audioFiles.length > 0) {
+        showDropToast(`Загрузка аудио (${audioFiles.length}) в библиотеку...`, 'info');
+        try {
+          const entries = audioFiles.map((file) => ({
+            file,
+            relativePath: `Dropped/${file.name}`,
+          }));
+          const res = await uploadBatchAssetsToServer(entries, {
+            section: 'music',
+            category: 'Dropped',
+            autoDetectSections: false,
+          });
+          await diskAssetAutoSync.manualSync().catch(() => {});
+          showDropToast(`Добавлено треков в music/Dropped: ${res.uploadedCount || audioFiles.length}`, 'success');
+        } catch (err: any) {
+          showDropToast(err?.message || 'Ошибка загрузки аудио на сервер', 'error');
+        }
+      }
+
+      // 2. Handle OS Map (image/video) drop -> instant new scene tab(s) + background persist + URL heal
+      if (mapFiles.length > 0) {
+        const readMediaSize = (file: File, blobUrl: string): Promise<{ width: number; height: number }> =>
+          new Promise((resolve) => {
+            if (file.type.startsWith('video/') || /\.(mp4|webm|mov|m4v)$/i.test(file.name)) {
+              const video = document.createElement('video');
+              video.preload = 'metadata';
+              video.onloadedmetadata = () =>
+                resolve({ width: video.videoWidth || 1920, height: video.videoHeight || 1080 });
+              video.onerror = () => resolve({ width: 1920, height: 1080 });
+              video.src = blobUrl;
+            } else {
+              const img = new Image();
+              img.onload = () =>
+                resolve({ width: img.naturalWidth || 1920, height: img.naturalHeight || 1080 });
+              img.onerror = () => resolve({ width: 1920, height: 1080 });
+              img.src = blobUrl;
+            }
+          });
+
+        const prepared: Array<{ file: File; optMap: MapItem; blobUrl: string }> = [];
+        for (const file of mapFiles) {
+          const blobUrl = URL.createObjectURL(file);
+          const { width, height } = await readMediaSize(file, blobUrl);
+          const isVideo = file.type.startsWith('video/') || /\.(mp4|webm|mov|m4v)$/i.test(file.name);
+          const cleanName = file.name.replace(/\.[^.]+$/, '') || 'Новая карта';
+          const ext = (file.name.split('.').pop() || (isVideo ? 'mp4' : 'png')).toUpperCase();
+          const optId = `drop-map-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+          const optMap: MapItem = {
+            id: optId,
+            name: cleanName,
+            type: isVideo ? 'video' : 'image',
+            url: blobUrl,
+            thumbnailUrl: blobUrl,
+            width,
+            height,
+            aspectRatio: height > 0 ? width / height : 1.77,
+            position: { x: 0, y: 0 },
+            scale: { x: 1, y: 1 },
+            rotation: 0,
+            zIndex: 0,
+            opacity: 1,
+            hash: optId,
+            fileSize: file.size || 0,
+            format: ext,
+            category: 'Custom',
+            layer: 'background',
+          };
+          prepared.push({ file, optMap, blobUrl });
+        }
+
+        // Open new scene tab(s) immediately and switch to the first one
+        createTabsFromMaps(prepared.map((p) => p.optMap), true);
+        mapLibraryCatalog.mergeLibraryMaps(prepared.map((p) => p.optMap), ['Custom']);
+        showDropToast(
+          prepared.length === 1
+            ? `Карта «${prepared[0].optMap.name}» открыта в новой сцене и сохраняется...`
+            : `Открыто сцен: ${prepared.length}. Сохранение в библиотеку...`,
+          'info'
+        );
+
+        // Background persist to server library (or IndexedDB fallback) + heal optimistic blob URLs
+        let savedToServer = 0;
+        for (const { file, optMap, blobUrl } of prepared) {
+          try {
+            const uploaded = await uploadCustomMap(file, 'Custom', { addToWorkspace: false });
+            if (uploaded?.url) {
+              const patched: Partial<MapItem> = {
+                url: uploaded.url,
+                thumbnailUrl: uploaded.thumbnailUrl || uploaded.url,
+                hash: uploaded.hash || optMap.hash,
+                category: uploaded.category || 'Custom',
+              };
+              replaceOrUpdateMapAcrossTabs(optMap.id, patched);
+              mapLibraryCatalog.mergeLibraryMaps([{ ...optMap, ...patched }], [patched.category || 'Custom']);
+              setTimeout(() => URL.revokeObjectURL(blobUrl), 2500);
+              savedToServer++;
+            } else {
+              throw new Error('Fallback to IDB');
+            }
+          } catch {
+            // Standalone Tauri / offline fallback -> persist blob safely in IndexedDB
+            try {
+              const idbKey = `drop-${optMap.id}`;
+              const idbUrl = await saveIDBMediaFile(idbKey, file);
+              replaceOrUpdateMapAcrossTabs(optMap.id, { url: idbUrl, thumbnailUrl: idbUrl });
+              mapLibraryCatalog.mergeLibraryMaps([{ ...optMap, url: idbUrl, thumbnailUrl: idbUrl }], ['Custom']);
+              setTimeout(() => URL.revokeObjectURL(blobUrl), 2500);
+            } catch {
+              // Keep live blobUrl for current session
+            }
+          }
+        }
+
+        if (savedToServer > 0) {
+          await diskAssetAutoSync.manualSync().catch(() => {});
+          showDropToast(`Сохранено в библиотеку карт: ${savedToServer}`, 'success');
+        }
+      }
+    },
+    [createTabsFromMaps, replaceOrUpdateMapAcrossTabs, openFileLibrary, showDropToast]
+  );
 
   const handleUpdateMapsFromDashboard = useCallback(
     (updated: MapItem[], activeId?: string | null) => setMaps(updated, activeId),
@@ -292,13 +478,6 @@ export default function App() {
       console.warn('Could not open separate window, switching view mode:', e);
       setViewMode('player');
     }
-  };
-
-  const handleCustomMapUploaded = async (mapItem: MapItem) => {
-    mapLibraryCatalog.mergeLibraryMaps([mapItem]);
-    await addMapToWorkspace(mapItem);
-    const nonBackgroundMaps = session.maps.filter((m) => m.layer === 'props' || m.layer === 'overhead');
-    setMaps([mapItem, ...nonBackgroundMaps], mapItem.id);
   };
 
   const handleSelectActiveMap = (mapId: string, chosenMapItem?: MapItem) => {
@@ -516,6 +695,7 @@ export default function App() {
             onOpenSubmapTab={handleOpenSubmapTab}
             vaultMapsCount={vaultMapsCount}
             onDuplicateMap={handleDuplicateMap}
+            onExternalFilesDrop={handleExternalFilesDrop}
             onDeleteMap={(id) => {
               handleRemoveMap(id);
               if (selectedObjectForLayer?.id === id) {
@@ -534,27 +714,61 @@ export default function App() {
 
       {/* Dialog Modals (Mounted & code-split lazily only when opened) */}
       <Suspense fallback={null}>
-        {isMapModalOpen && (
-          <MapSelectorModal
-            isOpen={isMapModalOpen}
-            onClose={() => setIsMapModalOpen(false)}
-            maps={session.maps}
-            activeMapId={session.activeMapId}
-            mapCategories={session.mapCategories}
-            onSelectActiveMap={handleSelectActiveMap}
-            onOpenUploadModal={openUploadModal}
-            onRemoveMap={handleRemoveMap}
-            onUpdateMapCategory={handleUpdateMapCategory}
+        {isFileLibraryOpen && (
+          <UnifiedFileLibraryModal
+            isOpen={isFileLibraryOpen}
+            activeSection={fileLibrarySection}
+            onChangeSection={setFileLibrarySection}
+            onClose={() => setIsFileLibraryOpen(false)}
+            session={session}
+            activeTab={activeWorkspaceTab || null}
+            libraryMaps={libraryMaps}
+            categories={Array.from(new Set([...(session.mapCategories || []), ...libraryCategories]))}
+            onSelectActiveMap={(map) => {
+              handleSelectActiveMap(map.id, map);
+              setIsFileLibraryOpen(false);
+            }}
+            onOpenMapInNewTab={(map) => {
+              createTabsFromMaps([map], true);
+              setIsFileLibraryOpen(false);
+            }}
+            onPlacePropOnCanvas={(item) => {
+              const spawnX = session.camera ? Math.round(session.camera.x) : 0;
+              const spawnY = session.camera ? Math.round(session.camera.y) : 0;
+              const nextProp: MapItem = {
+                ...item,
+                id: `prop-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                position: {
+                  x: spawnX - Math.round((item.width || 240) / 2),
+                  y: spawnY - Math.round((item.height || 240) / 2),
+                },
+                zIndex: item.layer === 'overhead' ? 50 : 12,
+              };
+              setMaps([...session.maps, nextProp], nextProp.id);
+              showDropToast(`Объект «${item.name}» добавлен на сцену`, 'success');
+            }}
             onUpdateCategories={setMapCategories}
-          />
-        )}
-
-        {isUploadModalOpen && (
-          <CustomMapUploadModal
-            isOpen={isUploadModalOpen}
-            onClose={() => setIsUploadModalOpen(false)}
-            onMapUploaded={handleCustomMapUploaded}
-            categories={session.mapCategories}
+            onDeleteMapFromSession={(id) => {
+              const filtered = session.maps.filter((m) => m.id !== id);
+              if (filtered.length !== session.maps.length) {
+                setMaps(filtered, filtered[0]?.id || null);
+              }
+            }}
+            onOpenVaultAsTab={(vaultItem) => {
+              openTabFromVault(vaultItem);
+              setIsFileLibraryOpen(false);
+            }}
+            onPlacePortalOnCanvas={(vaultItem) => {
+              placeVaultPortalOnMap(vaultItem);
+              setIsFileLibraryOpen(false);
+            }}
+            onOpenSaveTabModal={openSaveTabToVault}
+            onOpenAudioPlayer={openAudioPlayer}
+            onOpenSfxSoundboard={openSfxSoundboard}
+            onExternalFilesDrop={handleExternalFilesDrop}
+            pendingBackupFile={pendingBackupFile}
+            onClearPendingBackupFile={() => setPendingBackupFile(null)}
+            onApplyImportedSession={applyImportedSession}
           />
         )}
 
@@ -616,26 +830,6 @@ export default function App() {
           />
         )}
 
-        {isUnifiedAssetsModalOpen && (
-          <UnifiedAssetFolderModal
-            isOpen={isUnifiedAssetsModalOpen}
-            onClose={() => setIsUnifiedAssetsModalOpen(false)}
-            session={session}
-            onUpdateMaps={(maps) => setMaps(maps, session.activeMapId || maps[0]?.id || null)}
-            onUpdateCategories={setMapCategories}
-          />
-        )}
-
-        {isVaultModalOpen && (
-          <MapVaultModal
-            isOpen={isVaultModalOpen}
-            onClose={() => setIsVaultModalOpen(false)}
-            onOpenAsTab={(vaultItem) => openTabFromVault(vaultItem)}
-            onPlacePortalOnMap={(vaultItem) => placeVaultPortalOnMap(vaultItem)}
-            onOpenSaveCurrentTab={openSaveTabToVault}
-          />
-        )}
-
         {isSaveTabModalOpen && activeWorkspaceTab && (
           <SaveTabToVaultModal
             isOpen={isSaveTabModalOpen}
@@ -654,7 +848,36 @@ export default function App() {
             onClose={() => setIsDevConsoleOpen(false)}
           />
         )}
+
+        {isAiSettingsOpen && (
+          <AiProviderSettingsModal
+            isOpen={isAiSettingsOpen}
+            onClose={() => setIsAiSettingsOpen(false)}
+          />
+        )}
       </Suspense>
+
+      {/* Non-blocking Drop / File Operation Toast */}
+      {dropToast && (
+        <div
+          className={`fixed bottom-4 right-4 z-[120] px-3.5 py-2.5 rounded-xl border text-xs font-medium shadow-xl max-w-sm flex items-center gap-2 ${
+            dropToast.type === 'success'
+              ? 'bg-emerald-950/95 border-emerald-500/40 text-emerald-200'
+              : dropToast.type === 'error'
+              ? 'bg-rose-950/95 border-rose-500/40 text-rose-200'
+              : 'bg-zinc-900/95 border-zinc-700 text-zinc-100'
+          }`}
+        >
+          <span className="flex-1 break-words">{dropToast.text}</span>
+          <button
+            type="button"
+            onClick={() => setDropToast(null)}
+            className="text-zinc-400 hover:text-zinc-100 cursor-pointer shrink-0"
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {/* Non-blocking GitHub Release & Auto-Update Toast (Master UI only) */}
       {viewMode === 'master' && <UpdateNotificationToast />}
